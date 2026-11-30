@@ -66,11 +66,10 @@ export default function DashboardPage() {
   );
   // Cycle 2+ or Slot 2+ permanent qualification exemption:
   // The 2 direct referral restriction strictly applies only to initial Slot 1 Cycle 1 onboarding.
-  const highestSlot = dashboard?.highestUnlockedSlot ?? profile?.highestUnlockedSlot ?? 0;
+  const highestSlot = dashboard?.highestUnlockedSlot ?? profile?.highestUnlockedSlot ?? dashboard?.currentSlot ?? profile?.currentSlot ?? 0;
   const isRegisteredUser = Boolean(
     address &&
-    profile?.isRegistered === true &&
-    highestSlot >= 1
+    (profile?.isRegistered === true || highestSlot >= 1)
   );
   const isCycledOrHigherSlot = Boolean(
     isRegisteredUser && (
@@ -86,15 +85,20 @@ export default function DashboardPage() {
   // Strict Matrix Gate redirect: unregistered wallets or users without Slot 1 unlocked must NEVER access the dashboard
   React.useEffect(() => {
     if (!mounted || loading) return;
-    const currentHighest = dashboard?.highestUnlockedSlot ?? profile?.highestUnlockedSlot ?? 0;
-    const isReg = Boolean(address) && profile?.isRegistered === true && currentHighest >= 1;
-    if (!isReg) {
-      const search = typeof window !== "undefined" ? window.location.search : "";
-      router.replace(`/gate${search}`);
+    if (profile || dashboard) {
+      const currentHighest = dashboard?.highestUnlockedSlot ?? profile?.highestUnlockedSlot ?? dashboard?.currentSlot ?? profile?.currentSlot ?? 0;
+      const isReg = Boolean(
+        address &&
+        (profile?.isRegistered === true || currentHighest >= 1)
+      );
+      if (!isReg) {
+        const search = typeof window !== "undefined" ? window.location.search : "";
+        router.replace(`/gate${search}`);
+      }
     }
   }, [mounted, loading, address, dashboard, profile, router]);
 
-  if (!mounted || loading || !isRegisteredUser) {
+  if (!mounted || (loading && !dashboard && !profile)) {
     return (
       <MatrixAccessGate>
         <EquoraLogoLoader
