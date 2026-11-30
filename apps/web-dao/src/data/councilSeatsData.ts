@@ -1,6 +1,5 @@
 import { calculateMemberEarnedUsd, calculateMemberCycleAndLifetime, CONTRACT_TROB_PEG, CONTRACT_EARNINGS_CAP_USD, CONTRACT_ENTRY_FEE_USD } from '@/utils/daoEconomics';
 import { toTronHex, toTrobBase58 } from '@/utils/trobAddress';
-import { GENESIS_COUNCIL_MEMBERS } from './genesisCouncilMembers';
 
 export type SeatStatus = 'claimed' | 'mine' | 'next' | 'defaulted' | 'locked';
 
@@ -69,9 +68,9 @@ export function buildLiveCouncilSeats(
   activeAddress?: string | null,
   bttPriceUsd = 0
 ): CouncilSeatDetail[] {
-  const effectiveMembers = (members && members.length > 0) ? members : GENESIS_COUNCIL_MEMBERS;
+  if (!members || members.length === 0) return [];
   const memberMap = new Map<number, RawMemberData>();
-  for (const m of effectiveMembers) {
+  for (const m of members) {
     memberMap.set(m.position, m);
   }
 
@@ -112,7 +111,7 @@ export function buildLiveCouncilSeats(
       const remainingTrob = isUnderfunded ? Math.max(0, Math.round((fullRequiredTrob - entryTrob) * 100) / 100) : 0;
       const pushedBtt = liveMember.pushedAmountBtt ?? 0;
       const retopupCount = liveMember.retopupCount ?? 0;
-      const activeCount = effectiveMembers.filter((m) => m.status !== 'blank' && m.status !== 'defaulted' && m.status !== 'vacant').length || 100;
+      const activeCount = members.filter((m) => m.status !== 'blank' && m.status !== 'defaulted' && m.status !== 'vacant').length || 100;
 
       // Stable accounting: USD parameters and cap calculations pegged to CONTRACT_TROB_PEG ($0.056)
       // so member inflow, earnings, and cap progress do NOT fluctuate with live market coin rates.
@@ -223,8 +222,8 @@ export function buildLiveCouncilSeats(
   });
 }
 
-// Fallback baseline 100-seat scaffold where Seat #1 is next and all others are locked.
+// Live council seats list (empty until populated from genuine on-chain ledger)
 // Zero fake members or random hex addresses.
-export const COUNCIL_SEATS_LIST: CouncilSeatDetail[] = buildLiveCouncilSeats([], null, 0);
+export const COUNCIL_SEATS_LIST: CouncilSeatDetail[] = [];
 
 export const COUNCIL_ACTIVITIES: CouncilActivityItem[] = [];

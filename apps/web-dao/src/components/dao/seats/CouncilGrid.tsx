@@ -6,14 +6,16 @@ import { CouncilSeatDetail, SeatStatus } from '@/data/councilSeatsData';
 
 interface CouncilGridProps {
   seats: CouncilSeatDetail[];
-  selectedSeat: CouncilSeatDetail;
+  selectedSeat?: CouncilSeatDetail | null;
   onSelectSeat: (seat: CouncilSeatDetail) => void;
+  isLoading?: boolean;
 }
 
 export const CouncilGrid: React.FC<CouncilGridProps> = ({
   seats,
   selectedSeat,
   onSelectSeat,
+  isLoading = false,
 }) => {
   const [filter, setFilter] = useState<'all' | 'claimed' | 'mine' | 'underfunded' | 'next' | 'defaulted' | 'locked'>('all');
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
@@ -118,9 +120,24 @@ export const CouncilGrid: React.FC<CouncilGridProps> = ({
 
       {/* 10x10 Matrix Grid - 10 columns across all screen sizes with responsive gap */}
       <div className="grid grid-cols-10 gap-0.5 xs:gap-1 sm:gap-1.5 md:gap-2">
-        {seats.map((seat) => {
-          const isSelected = selectedSeat.seatNumber === seat.seatNumber;
-          const isFaded = !filteredSeatNumbers.has(seat.seatNumber);
+        {isLoading || seats.length === 0 ? (
+          Array.from({ length: 100 }, (_, i) => (
+            <div
+              key={`seat-skeleton-${i + 1}`}
+              className="aspect-square rounded-md xs:rounded-lg sm:rounded-xl p-0.5 sm:p-1 flex flex-col items-center justify-between bg-slate-100 border border-slate-200 animate-pulse select-none"
+            >
+              <div className="h-1 xs:h-1.5 sm:h-2 flex items-center justify-center mt-0.5">
+                <span className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full bg-slate-300" />
+              </div>
+              <div className="font-mono text-[9px] xs:text-[10px] sm:text-xs font-bold leading-none mb-0.5 sm:mb-1 text-slate-400">
+                {i + 1}
+              </div>
+            </div>
+          ))
+        ) : (
+          seats.map((seat) => {
+            const isSelected = selectedSeat?.seatNumber === seat.seatNumber;
+            const isFaded = !filteredSeatNumbers.has(seat.seatNumber);
 
           let tileClasses = 'bg-[#14304A] text-slate-100 border border-[#234668] hover:bg-[#1E4366] shadow-xs';
           let topElement: React.ReactNode = (
@@ -188,36 +205,38 @@ export const CouncilGrid: React.FC<CouncilGridProps> = ({
               </div>
             </button>
           );
-        })}
+        }))}
       </div>
 
       {/* Mobile Selected Seat Quick Strip */}
-      <div className="md:hidden pt-1">
-        <a
-          href="#seat-inspector-section"
-          className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-[#EFF6FF] border border-[#E2EEF9] flex items-center justify-between transition-all"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${
-              selectedSeat.status === 'mine' ? 'bg-emerald-500' :
-              selectedSeat.statusBadge === '5X Capped' ? 'bg-red-500' :
-              selectedSeat.statusBadge === 'Underfunded' ? 'bg-amber-500' :
-              selectedSeat.status === 'next' ? 'bg-[#0E62E4]' :
-              selectedSeat.status === 'defaulted' ? 'bg-purple-500' : 'bg-slate-700'
-            }`} />
-            <span className="text-xs font-bold text-[#14304A] truncate">
-              Selected: Seat #{selectedSeat.seatNumber}
+      {selectedSeat && (
+        <div className="md:hidden pt-1">
+          <a
+            href="#seat-inspector-section"
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-[#EFF6FF] border border-[#E2EEF9] flex items-center justify-between transition-all"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${
+                selectedSeat.status === 'mine' ? 'bg-emerald-500' :
+                selectedSeat.statusBadge === '5X Capped' ? 'bg-red-500' :
+                selectedSeat.statusBadge === 'Underfunded' ? 'bg-amber-500' :
+                selectedSeat.status === 'next' ? 'bg-[#0E62E4]' :
+                selectedSeat.status === 'defaulted' ? 'bg-purple-500' : 'bg-slate-700'
+              }`} />
+              <span className="text-xs font-bold text-[#14304A] truncate">
+                Selected: Seat #{selectedSeat.seatNumber}
+              </span>
+              <span className="text-[10px] text-[#4F6D87] truncate hidden xs:inline">
+                ({selectedSeat.status === 'mine' ? 'Your Seat' : selectedSeat.statusBadge || selectedSeat.status})
+              </span>
+            </div>
+            <span className="text-[11px] font-semibold text-[#0E62E4] flex items-center gap-1 shrink-0">
+              <span>Inspect</span>
+              <span>↓</span>
             </span>
-            <span className="text-[10px] text-[#4F6D87] truncate hidden xs:inline">
-              ({selectedSeat.status === 'mine' ? 'Your Seat' : selectedSeat.statusBadge || selectedSeat.status})
-            </span>
-          </div>
-          <span className="text-[11px] font-semibold text-[#0E62E4] flex items-center gap-1 shrink-0">
-            <span>Inspect</span>
-            <span>↓</span>
-          </span>
-        </a>
-      </div>
+          </a>
+        </div>
+      )}
 
       {/* Legend Footer */}
       <div className="pt-2.5 sm:pt-3 border-t border-[#E2EEF9]">

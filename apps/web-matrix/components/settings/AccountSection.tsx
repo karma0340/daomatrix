@@ -37,6 +37,10 @@ export function AccountSection({ copy, profile: propProfile, slotsCount: propSlo
     propSlotsCount && propSlotsCount > 0 && propSlotsCount <= 12 && propSlotsCount !== storeSlots.length ? propSlotsCount : 0
   );
 
+  const isRegisteredNode = Boolean(
+    profile?.isRegistered && (highestSlot > 0 || unlockedCount > 0)
+  );
+
   const levelDisplay =
     highestSlot > 0
       ? `Slot #${String(highestSlot).padStart(2, "0")} Active`
@@ -49,12 +53,16 @@ export function AccountSection({ copy, profile: propProfile, slotsCount: propSlo
       ? `#${profile.userId}`
       : profile?.referralCode
       ? `#${profile.referralCode}`
+      : profile && profile.isRegistered === false
+      ? "Unregistered"
       : address
       ? "Syncing on-chain..."
       : "Unregistered";
 
   const joinedDate = profile?.joinedAt
     ? formatDateSafe(profile.joinedAt)
+    : profile && profile.isRegistered === false
+    ? "—"
     : address
     ? "Syncing on-chain..."
     : "—";
@@ -85,12 +93,6 @@ export function AccountSection({ copy, profile: propProfile, slotsCount: propSlo
     }
     return "Genesis (Root)";
   }, [address, profile]);
-
-  const isRegisteredNode = Boolean(
-    (profile as any)?.isRegistered ||
-    highestSlot > 0 ||
-    unlockedCount > 0
-  );
 
   return (
     <div className="space-y-4 lg:space-y-5 w-full">

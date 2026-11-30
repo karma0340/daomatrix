@@ -43,7 +43,7 @@ export default function CouncilSeatsPage() {
     useApi<ApiMembersPayload>('/api/dao/members?page=1&limit=100', { pollMs: 4_000 });
 
   const isMemberLoading = Boolean(wallet.isConnected && activeAddress && memberLoading && !memberData);
-  const isSeatsLoading  = Boolean(!membersPayload && membersLoading);
+  const isSeatsLoading  = Boolean(!membersPayload && membersLoading) || (seats.length === 0 && membersLoading);
 
   // Live real-time tick to auto-evaluate 48h expiration in real time
   const [clockTick, setClockTick] = useState(Date.now());
@@ -61,6 +61,7 @@ export default function CouncilSeatsPage() {
   // Dynamically build the 100 seats array from live data
   const seats: CouncilSeatDetail[] = useMemo(() => {
     const rawMembers = membersPayload?.members ?? [];
+    if (!rawMembers || rawMembers.length === 0) return [];
     const bttPrice = membersPayload?.bttPriceUsd ?? price?.priceUsd ?? 0;
     return buildLiveCouncilSeats(rawMembers, activeAddress, bttPrice);
   }, [membersPayload, activeAddress, price?.priceUsd, clockTick]);
@@ -72,6 +73,7 @@ export default function CouncilSeatsPage() {
   const mySeatNumber = (isRealMember || isUnderfundedMember) ? Number(memberData!.position) : null;
 
   const defaultSeat = useMemo(() => {
+    if (seats.length === 0) return null;
     if (mySeatNumber) {
       const foundMine = seats.find((s) => s.seatNumber === mySeatNumber);
       if (foundMine) return foundMine;
@@ -80,14 +82,15 @@ export default function CouncilSeatsPage() {
     if (next) return next;
     const defaulted = seats.find((s) => s.status === 'defaulted');
     if (defaulted) return defaulted;
-    return seats[0];
+    return seats[0] ?? null;
   }, [seats, mySeatNumber]);
 
-  const [selectedSeat, setSelectedSeat] = useState<CouncilSeatDetail>(defaultSeat);
+  const [selectedSeat, setSelectedSeat] = useState<CouncilSeatDetail | null>(defaultSeat);
 
   // Sync selectedSeat when defaultSeat updates on data arrival
   useEffect(() => {
     setSelectedSeat((prev) => {
+      if (!prev) return defaultSeat;
       const updated = seats.find((s) => s.seatNumber === prev.seatNumber);
       return updated ?? defaultSeat;
     });
@@ -379,28 +382,12 @@ export default function CouncilSeatsPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Council Grid */}
         <div className="lg:col-span-8 space-y-6">
-          {isSeatsLoading ? (
-            <div className="p-8 sm:p-12 rounded-2xl bg-white border border-[#E2EEF9] shadow-[0_2px_12px_rgba(14,98,228,0.06)] flex flex-col items-center justify-center space-y-4 min-h-[480px]">
-              <div className="w-12 h-12 rounded-2xl bg-[#EFF6FF] border border-[#0E62E4]/20 flex items-center justify-center text-[#0E62E4] shadow-xs">
-                <Loader2 className="w-6 h-6 animate-spin" />
-              </div>
-              <div className="text-center space-y-1">
-                <div className="text-sm sm:text-base font-bold text-[#14304A]">Syncing Sovereign Council Seats...</div>
-                <p className="text-xs text-[#4F6D87]">Fetching live on-chain allocations and dynamic seat ownership from blockchain.</p>
-              </div>
-              <div className="grid grid-cols-10 gap-1.5 sm:gap-2 w-full max-w-md pt-3 opacity-30">
-                {Array.from({ length: 30 }).map((_, i) => (
-                  <div key={i} className="aspect-square rounded-lg bg-[#E2EEF9] animate-pulse" />
-                ))}
-              </div>
-            </div>
-          ) : (
-            <CouncilGrid
-              seats={seats}
-              selectedSeat={selectedSeat}
-              onSelectSeat={setSelectedSeat}
-            />
-          )}
+          <CouncilGrid
+            seats={seats}
+            selectedSeat={selectedSeat}
+            onSelectSeat={setSelectedSeat}
+            isLoading={isSeatsLoading || seats.length === 0}
+          />
           <div className="hidden lg:block">
             <CouncilRecentActivity />
           </div>
@@ -453,10 +440,10 @@ export default function CouncilSeatsPage() {
       )}
 
       {(() => {
-        const isUnderfundedSeat = selectedSeat.statusBadge === '5X Capped'
+        const isUnderfundedSeat = selectedSeat?.statusBadge === '5X Capped'
           ? false
           : Boolean(
-              selectedSeat.statusBadge === 'Underfunded' ||
+              selectedSeat?.statusBadge === 'Underfunded' ||
               memberData?.underfunded ||
               memberData?.status === 'underfunded'
             );
@@ -464,10 +451,10 @@ export default function CouncilSeatsPage() {
           <RetopupModal
             isOpen={retopupModalOpen}
             onClose={() => setRetopupModalOpen(false)}
-            seatPosition={memberData?.position || selectedSeat.seatNumber}
-            retopupDeadline={memberData?.retopupDeadline || selectedSeat.retopupDeadline}
+            seatPosition={memberData?.position || selectedSeat?.seatNumber || 1}
+            retopupDeadline={memberData?.retopupDeadline || selectedSeat?.retopupDeadline}
             trobPriceUsd={price?.priceUsd}
-            alreadyPaidTrob={isUnderfundedSeat ? (memberData?.entryAmountTrob ?? memberData?.entryAmountBtt ?? selectedSeat.alreadyPaidTrob ?? 0) : 0}
+            alreadyPaidTrob={isUnderfundedSeat ? (memberData?.entryAmountTrob ?? memberData?.entryAmountBtt ?? selectedSeat?.alreadyPaidTrob ?? 0) : 0}
             isUnderfunded={isUnderfundedSeat}
             onSuccess={() => {
               refetchMember();
@@ -475,7 +462,7 @@ export default function CouncilSeatsPage() {
               setRetopupModalOpen(false);
               setNotification(
                 isUnderfundedSeat
-                  ? `Seat #${memberData?.position || selectedSeat.seatNumber} successfully activated on blockchain!`
+                  ? `Seat #${memberData?.position || selectedSeat?.seatNumber || 1} successfully activated on blockchain!`
                   : `5X Cap reset confirmed on blockchain! Seat #${memberData?.position || selectedSeat.seatNumber} is now active.`
               );
             }}

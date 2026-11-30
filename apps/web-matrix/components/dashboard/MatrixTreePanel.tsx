@@ -291,6 +291,12 @@ export function MatrixTreePanel({ data: propData }: MatrixTreePanelProps = {}) {
     Number(currentSlotSummary?.snapshotCount ?? 0),
     Number(currentSlotSummary?.recyclesCount ?? 0)
   );
+  const slotTotalCycles = Math.max(
+    1,
+    Number(activeSlotDetails?.totalCycles || activeSlotDetails?.currentCycle || currentSlotSummary?.currentCycle || 1),
+    Number(effectiveSnapshotCount > 0 ? effectiveSnapshotCount + 1 : 1)
+  );
+  const hasMultipleCycles = slotTotalCycles > 1 || effectiveSnapshotCount > 0;
   const isViewingSnapshot = isCurrentSlotUnlocked && Boolean(activeSlotDetails?.isViewingSnapshot);
   const slot12Summary = storeSlots?.find((s) => s.slotNumber === 12);
   const isGlobalCycle2Unlocked = Boolean(
@@ -704,43 +710,39 @@ export function MatrixTreePanel({ data: propData }: MatrixTreePanelProps = {}) {
               14 Seats / Slot
             </span>
 
-            {/* TOP-LEVEL GLOBAL CYCLE SELECTOR (Cycle 1 Active, Cycle 2 Locked until Slot 12 completes) */}
-            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-full border border-slate-200">
-              <button
-                type="button"
-                onClick={() => handleCycleSelect(1)}
-                className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold transition-all cursor-pointer flex items-center gap-1 ${selectedGlobalCycle === 1
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-                  }`}
-                title="Cycle #01 (Active)"
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${selectedGlobalCycle === 1 ? "bg-emerald-400 animate-pulse" : "bg-slate-400"}`} />
+            {/* SLOT CYCLE SELECTOR */}
+            {hasMultipleCycles ? (
+              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-full border border-slate-200">
+                {Array.from({ length: slotTotalCycles }, (_, idx) => {
+                  const cNum = idx + 1;
+                  const isLive = cNum === slotTotalCycles;
+                  const isSelected = isViewingSnapshot
+                    ? currentCycle === cNum
+                    : isLive;
+                  return (
+                    <button
+                      key={cNum}
+                      type="button"
+                      onClick={() => handleRoundSelect(isLive ? undefined : cNum)}
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold transition-all cursor-pointer flex items-center gap-1 ${
+                        isSelected
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                      }`}
+                      title={`Cycle #${String(cNum).padStart(2, "0")} ${isLive ? "(Live Active)" : "(Settled 🏆)"}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? "bg-emerald-400 animate-pulse" : "bg-slate-400"}`} />
+                      <span>Cycle #{String(cNum).padStart(2, "0")} {isLive ? "(Active)" : "(Settled)"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-slate-100 rounded-full border border-slate-200 text-[10px] font-extrabold text-slate-700">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 <span>Cycle #01 (Active)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (isGlobalCycle2Unlocked) {
-                    handleCycleSelect(2);
-                  } else {
-                    toast.info(
-                      "Cycle #02 Locked",
-                      "Cycle #02 unlocks automatically when all 12 slots in Cycle #01 (168 positions total) are completed on-chain."
-                    );
-                  }
-                }}
-                className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold transition-all cursor-pointer flex items-center gap-1 ${selectedGlobalCycle === 2
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "text-slate-400 hover:text-slate-600 hover:bg-slate-200/40"
-                  }`}
-                title="Cycle #02 unlocks after Slot 12 completes all 14 positions (168 positions total)"
-              >
-                {!isGlobalCycle2Unlocked && <Lock className="w-2.5 h-2.5 text-slate-400" />}
-                <span>Cycle #02</span>
-                {!isGlobalCycle2Unlocked && <span className="text-[9px] opacity-75">(Locked)</span>}
-              </button>
-            </div>
+              </div>
+            )}
           </div>
           <p className="text-[11px] sm:text-[11.5px] text-slate-500 mt-0.5">
             {!isCurrentSlotUnlocked ? (
@@ -751,23 +753,19 @@ export function MatrixTreePanel({ data: propData }: MatrixTreePanelProps = {}) {
               </span>
             ) : (loadingDetails || !activeSlotDetails) && (!activeSlotDetails || activeSlotDetails.slotNumber !== selectedSlot) ? (
               <span className="text-[#1e60e5] font-semibold">Syncing Slot #{String(selectedSlot).padStart(2, "0")} • Cycle #0{selectedGlobalCycle} from TrobChain...</span>
-            ) : selectedSlot === 1 && (isViewingSnapshot || filledCount >= 14 || (activeSlotDetails as any)?.isCompleted) ? (
+            ) : isViewingSnapshot || filledCount >= 14 || (activeSlotDetails as any)?.isCompleted ? (
               <span className="flex items-center gap-1.5 flex-wrap">
                 <span className="font-bold text-emerald-700">
-                  Slot #01 • 14/14 Seats Settled 🏆 • Cycle #01 (Completed)
+                  Slot #{String(selectedSlot).padStart(2, "0")} • 14/14 Seats Settled 🏆 • Cycle #{String(currentCycle || 1).padStart(2, "0")} (Completed)
                 </span>
                 <span className="text-slate-400">•</span>
                 <span className="text-slate-500">On-Chain Verified</span>
                 <span className="text-slate-400">•</span>
-                <span className="font-bold text-emerald-600">+$180.00 USD Direct Yield</span>
-              </span>
-            ) : selectedSlot === 2 ? (
-              <span>
-                Slot #02 • {filledCount} / 14 Nodes Filled • Cycle #01 (Live Active) • Next Up: Position #{firstOpenSeat}
+                <span className="font-bold text-emerald-600">+${(6 * currentSlotCost).toFixed(2)} USD Direct Yield</span>
               </span>
             ) : (
               <span>
-                Slot #{String(selectedSlot).padStart(2, "0")} • {filledCount} / 14 Nodes Filled • Cycle #0{selectedGlobalCycle} Active • Next Up: Position #{firstOpenSeat}
+                Slot #{String(selectedSlot).padStart(2, "0")} • {filledCount} / 14 Nodes Filled • Cycle #{String(currentCycle || 1).padStart(2, "0")} Active • Next Up: Position #{firstOpenSeat}
               </span>
             )}
           </p>

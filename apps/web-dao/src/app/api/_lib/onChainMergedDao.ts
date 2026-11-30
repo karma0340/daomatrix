@@ -292,7 +292,7 @@ export async function getMemberOnChainFinancials(
     return nonMember;
   }
 
-  // Calculate on-chain inflow & outflow
+  // Calculate dynamic on-chain inflow & outflow
   let userInflowUsd = 300.0;
   let userInflowTrob = IS_MAINNET ? 5357.14 : 8076.24;
   let userOutflowTrob = Number(totalEarnedSun) / 1e6;
@@ -300,32 +300,30 @@ export async function getMemberOnChainFinancials(
   let status: 'active' | 'capped' | 'vacant' = isBlank ? 'vacant' : isCapped ? 'capped' : 'active';
   let underfundedAudit: MemberOnChainFinancials['underfundedAudit'];
 
-  // Mainnet-only seat-specific historical parity rules
-  if (IS_MAINNET) {
-    if (position === 1) {
-      retopupCount = 1;
-      userInflowUsd = 600.0;
-      userInflowTrob = 12419.70;
-      userOutflowTrob = totalEarnedSun > 0 ? Number(totalEarnedSun) / 1e6 : 1021.72;
-    } else if (position === 12) {
-      userInflowUsd = 300.0;
-      userInflowTrob = 5357.14;
-      userOutflowTrob = 1319.18;
-      underfundedAudit = {
-        wasUnderfunded: true,
-        unearnedDebtTrob: 799.47,
-        initialV1DepositTrob: 1.5,
-        completionDepositTrob: 5355.64,
-        cashbackReceivedTrob: 446.30,
-        recovered: true,
-        note: 'Underfunded debt settled. Full $300 deposit confirmed on-chain.',
-      };
-    } else if (position === 76) {
-      userInflowUsd = 300.0;
-      userInflowTrob = 6386.51;
-      userOutflowTrob = 73.41;
+  // Query live database ledger for exact historical deposits & retopups
+  try {
+    const { queryNeon } = await import('./neonDb');
+    const dbRes = await queryNeon<any>(
+      `SELECT "entryAmountBtt", "pushedAmountBtt", "retopupCount", "totalDepositsCount", "totalDepositsUsd", status
+       FROM "DaoMember"
+       WHERE LOWER(address) = LOWER($1) OR position = $2
+       LIMIT 1`,
+      [b58, position]
+    );
+    if (dbRes.rows.length > 0) {
+      const row = dbRes.rows[0];
+      retopupCount = parseInt(row.retopupCount || '0', 10);
+      if (row.totalDepositsUsd && parseFloat(row.totalDepositsUsd) > 0) {
+        userInflowUsd = parseFloat(row.totalDepositsUsd);
+      }
+      if (row.entryAmountBtt && parseFloat(row.entryAmountBtt) > 0) {
+        userInflowTrob = parseFloat(row.entryAmountBtt);
+      }
+      if (userOutflowTrob === 0 && row.pushedAmountBtt) {
+        userOutflowTrob = parseFloat(row.pushedAmountBtt);
+      }
     }
-  }
+  } catch {}
 
   // Fixed benchmark peg for earned dividends ($0.056 USD/TROB = $300 / 5,357.14 TROB)
   const CONTRACT_HISTORICAL_PEG = 0.056;

@@ -979,6 +979,9 @@ export function MatrixAccessGate({ children, isStandaloneGate = false }: MatrixA
       const bothChecks = Promise.all([directPromise, apiPromise]).then(([directRes, apiRes]) => {
         if (!resolvedUnlocked && (directRes === false || apiRes === false)) {
           setConfirmedUnregistered(true);
+          if (typeof window !== "undefined" && address) {
+            localStorage.removeItem(`equora_matrix_registered_${address.toLowerCase()}`);
+          }
         }
       });
 

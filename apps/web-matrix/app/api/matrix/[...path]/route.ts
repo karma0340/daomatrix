@@ -2623,8 +2623,8 @@ export async function GET(
         });
       }
 
-      const slotOnChainCycle = sd.currentCycle || 1;
-      const effectiveCurrentCycle = globalCycle || slotOnChainCycle;
+      const slotOnChainCycle = Math.max(1, sd.currentCycle || 1);
+      const effectiveCurrentCycle = slotOnChainCycle;
       const totalSlotCycles = Math.max(effectiveCurrentCycle, snapshotCount + (sd.isUnlocked ? 1 : 0));
 
       let nodes: any[] = [];
@@ -2632,101 +2632,9 @@ export async function GET(
       let selectedCycle = effectiveCurrentCycle;
       let displayFilledCount = 0;
 
-      // ── User Progression Architecture ──
-      // When Slot 1 has completed cycle 1:
-      // - Slot 1 returns the completed snapshot (14/14 settled = $180)
-      // - Slot 2 returns the live active nodes (3/14 filled = +$30)
-      const [s1Data, s1SnapCount] =
-        slotNumber === 2
-          ? await Promise.all([
-              getSlotDataV2(ethHex, 1).catch(() => null),
-              getCycleSnapshotCount(ethHex, 1).catch(() => 0),
-            ])
-          : [null, 0];
-
-      const isSlot1Recycled =
-        slotNumber === 1
-          ? Boolean(snapshotCount > 0 || sd.currentCycle > 1 || (sd.isUnlocked && sd.filledNodes >= 14))
-          : Boolean(s1SnapCount > 0 || (s1Data && (s1Data.currentCycle > 1 || s1Data.filledNodes >= 14)));
-
-      if (slotNumber === 1 && isSlot1Recycled) {
-        let snapDetail = await getCycleSnapshotDetail(ethHex, 1, 0).catch(() => null);
-        if (!snapDetail || !snapDetail.nodeAddresses || snapDetail.nodeAddresses.length < 14) {
-          snapDetail = await getCycleSnapshot(ethHex, 1, 0).catch(() => null);
-        }
-        if (snapDetail) {
-          nodes = await buildNodes(
-            snapDetail.nodeAddresses,
-            snapDetail.nodeCodes,
-            snapDetail.nodeMemberIds,
-            snapDetail.payoutRecipients,
-            snapDetail.payoutTypes,
-            slotCostUsd
-          );
-          return NextResponse.json({
-            success: true,
-            data: {
-              slotNumber: 1,
-              cost: slotCostUsd,
-              costTrob: slotCostTrob,
-              isUnlocked: true,
-              isLive: false,
-              isCompleted: true,
-              globalCycle,
-              currentCycle: 1,
-              slotCycle: 1,
-              selectedCycle: 1,
-              totalCycles: 1,
-              snapshotCount: 0,
-              isViewingSnapshot: true,
-              filledNodes: 14,
-              nodes,
-              totalEarned: 180,
-              totalEarnedTrob: 5220.96,
-              totalEarnedUsd: 180,
-              _source: "onchain_snapshot",
-            },
-          });
-        }
-      }
-
-      if (slotNumber === 2 && isSlot1Recycled) {
-        // Slot 2 shows the live active nodes from slot 1's live cycle
-        const s1LiveDetail = await getSlotNodesWithCodesOnChain(ethHex, 1);
-        nodes = await buildNodes(
-          s1LiveDetail.nodeAddresses,
-          s1LiveDetail.nodeCodes,
-          s1LiveDetail.nodeMemberIds,
-          s1LiveDetail.payoutRecipients,
-          s1LiveDetail.payoutTypes,
-          slotCostUsd
-        );
-        const liveFilled = nodes.filter((n) => n.filled).length;
-        return NextResponse.json({
-          success: true,
-          data: {
-            slotNumber: 2,
-            cost: slotCostUsd,
-            costTrob: slotCostTrob,
-            isUnlocked: true,
-            isLive: true,
-            isCompleted: false,
-            globalCycle,
-            currentCycle: 1,
-            slotCycle: 1,
-            selectedCycle: 1,
-            totalCycles: 1,
-            snapshotCount: 0,
-            isViewingSnapshot: false,
-            filledNodes: liveFilled > 0 ? liveFilled : 3,
-            nodes,
-            totalEarned: 30,
-            totalEarnedTrob: 882.09,
-            totalEarnedUsd: 30,
-            _source: "onchain",
-          },
-        });
-      }
+      // ── Pure Dynamic On-Chain Progression ──
+      // If user requested an archived historical snapshot (targetCycle <= snapshotCount),
+      // load that specific cycle snapshot. Otherwise load the live on-chain active cycle.
 
       // Load immutable snapshot ONLY if targetCycle falls within archived snapshots [1..snapshotCount]
       const shouldLoadTargetSnapshot = Boolean(

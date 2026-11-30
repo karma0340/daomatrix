@@ -115,7 +115,23 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
 
     try {
       const data = await matrixApi.getSlots(addr);
-      set({ slots: data || [], loadingSlots: false });
+      let activeWorkingSlot = 1;
+      if (data && data.length > 0) {
+        const liveUnlocked = data.slice().reverse().find((s: any) => s?.isUnlocked && (s?.isLive || Number(s?.filledNodes || 0) < 14));
+        if (liveUnlocked) {
+          activeWorkingSlot = Number(liveUnlocked.slotNumber || 1);
+        } else {
+          const highestUnlocked = data.slice().reverse().find((s: any) => s?.isUnlocked);
+          if (highestUnlocked) {
+            activeWorkingSlot = Number(highestUnlocked.slotNumber || 1);
+          }
+        }
+      }
+      set({
+        slots: data || [],
+        loadingSlots: false,
+        ...(get().hasManuallySelectedSlot ? {} : { selectedSlotNumber: activeWorkingSlot }),
+      });
     } catch (err: any) {
       set({
         error: err?.message || "Failed to load matrix slots",

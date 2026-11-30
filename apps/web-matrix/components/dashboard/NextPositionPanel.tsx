@@ -41,7 +41,7 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
   };
 
   const userActiveSlot = data?.currentSlot ?? profile?.currentSlot ?? data?.highestUnlockedSlot ?? profile?.highestUnlockedSlot ?? 1;
-  const activeSlotNumber = (storeSelectedSlot && storeSelectedSlot > 1) ? storeSelectedSlot : (userActiveSlot || storeSelectedSlot || 1);
+  const activeSlotNumber = storeSelectedSlot || userActiveSlot || 1;
   const cost = getSlotCost(activeSlotNumber);
 
   // Use single source of truth from store matching the currently selected slot
@@ -141,27 +141,12 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
           });
         }
       }
-    } else {
-      // Default to exact breakdown for $210 (Slot 1 Settled $180 + Slot 2 Live $30)
-      if (totalEarnedUsd >= 210) {
-        rows.push({
-          label: "Slot #01 (R1) cycle 1",
-          formula: "6 × $30 = $180",
-          amount: 180,
-        });
-        const liveAmt = totalEarnedUsd - 180;
-        rows.push({
-          label: "Slot #02 (R1) cycle 1 (Live)",
-          formula: `+$${liveAmt}`,
-          amount: liveAmt,
-        });
-      } else {
-        rows.push({
-          label: "Slot #01 (Live)",
-          formula: `+$${totalEarnedUsd}`,
-          amount: totalEarnedUsd,
-        });
-      }
+    } else if (totalEarnedUsd > 0) {
+      rows.push({
+        label: `Slot #${String(activeSlotNumber).padStart(2, "0")} (Live)`,
+        formula: `+$${totalEarnedUsd}`,
+        amount: totalEarnedUsd,
+      });
     }
 
     return rows;
@@ -218,18 +203,18 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
             <span className="text-[11px] font-bold text-slate-500">
               {!isSlotUnlocked
                 ? `Slot #${String(activeSlotNumber).padStart(2, "0")} • Awaiting Auto-Unlock ($0 Out-of-Pocket)`
-                : activeSlotNumber === 1
-                ? `$30.00 Tier • 14/14 Settled 🏆`
+                : isCycleComplete
+                ? `$${cost.toFixed(2)} Tier • 14/14 Settled 🏆`
                 : `$${cost.toFixed(2)} P2P Matrix Tier`}
             </span>
           </div>
 
           <div className="text-right">
             <span className="text-[13px] font-black text-[#0f172a]">
-              {!isSlotUnlocked ? "0 / 14 Nodes" : activeSlotNumber === 1 ? "14 / 14 Nodes" : `${filledNodes} / 14 Nodes`}
+              {!isSlotUnlocked ? "0 / 14 Nodes" : isCycleComplete ? "14 / 14 Nodes" : `${filledNodes} / 14 Nodes`}
             </span>
             <div className="text-[10px] font-bold text-slate-400">
-              {!isSlotUnlocked ? "Tier Locked" : activeSlotNumber === 1 ? "14/14 Settled 🏆" : `${remainingNodes} Remaining`}
+              {!isSlotUnlocked ? "Tier Locked" : isCycleComplete ? "14/14 Settled 🏆" : `${remainingNodes} Remaining`}
             </div>
           </div>
         </div>
@@ -240,11 +225,11 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
             className={`h-full rounded-full transition-all duration-500 ${
               !isSlotUnlocked
                 ? "bg-slate-300 w-0"
-                : activeSlotNumber === 1
+                : isCycleComplete
                 ? "bg-emerald-500"
                 : "bg-gradient-to-r from-blue-600 to-indigo-600"
             }`}
-            style={{ width: !isSlotUnlocked ? "0%" : activeSlotNumber === 1 ? "100%" : `${percentFilled}%` }}
+            style={{ width: !isSlotUnlocked ? "0%" : isCycleComplete ? "100%" : `${percentFilled}%` }}
           />
         </div>
 
@@ -264,19 +249,19 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
               This slot is currently locked. It will automatically activate with ZERO out-of-pocket cost when your Slot #{Math.max(1, activeSlotNumber - 1)} completes all 14 positions (via P4 &amp; P5 auto-reserve escalation).
             </p>
           </div>
-        ) : activeSlotNumber === 1 ? (
+        ) : isCycleComplete ? (
           <div className="p-2.5 rounded-xl border mb-3.5 bg-gradient-to-br from-emerald-50/90 via-teal-50/60 to-white border-emerald-200/80">
             <div className="flex items-center justify-between text-[11px] font-bold mb-1">
               <span className="flex items-center gap-1.5 text-emerald-900">
                 <Sparkles className="w-3 h-3 text-emerald-600" />
-                <span>Slot #01 • Cycle #01 Settled 🏆</span>
+                <span>Slot #{String(activeSlotNumber).padStart(2, "0")} • Cycle #{String(effectiveSelectedCycle).padStart(2, "0")} Settled 🏆</span>
               </span>
               <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black">
                 14/14 Settled
               </span>
             </div>
             <p className="text-[11.5px] font-semibold text-slate-700">
-              All 14 seats are 100% completed &amp; on-chain payouts fulfilled. Automated P4+P5 escalation and 6 direct P2P yields ($180.00) settled.
+              All 14 seats are 100% completed &amp; on-chain payouts fulfilled. Automated P4+P5 escalation and 6 direct P2P yields (${(6 * cost).toFixed(2)}) settled.
             </p>
           </div>
         ) : (
@@ -287,12 +272,12 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
                 <span>Next Seat Placement:</span>
               </span>
               <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-black">
-                Seat #{nextUpcomingSeat || 4}
+                Seat #{nextUpcomingSeat || 1}
               </span>
             </div>
             <p className="text-[11.5px] font-semibold text-slate-700">
-              <strong>Position {nextUpcomingSeat || 4} ({nextSeatMeta?.fullRole || nextSeatMeta?.role || "4 Protocol Pools"}):</strong>{" "}
-              {nextSeatMeta?.desc || "Split: DAO (35%), Royalty (40%), Rank Reward (15%), Blind Box (10%)."} (${cost.toFixed(2)}).
+              <strong>Position {nextUpcomingSeat || 1} ({nextSeatMeta?.fullRole || nextSeatMeta?.role || "Direct Seat"}):</strong>{" "}
+              {nextSeatMeta?.desc || "Matrix node settlement position."} (${cost.toFixed(2)}).
             </p>
           </div>
         )}

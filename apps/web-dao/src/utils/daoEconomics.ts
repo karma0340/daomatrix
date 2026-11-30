@@ -31,7 +31,7 @@ export interface MemberEarningsBreakdown {
 export function calculateMemberCycleAndLifetime(
   position: number | null | undefined,
   status?: string | null,
-  totalActiveSeats: number = 93,
+  totalActiveSeats: number = 100,
   retopupCount: number = 0,
   currentCyclePushedTrob: number = 0,
   trobPriceUsd: number = CONTRACT_TROB_PEG
@@ -85,7 +85,7 @@ export function calculateMemberCycleAndLifetime(
 export function calculateMemberEarnedUsd(
   position: number | null | undefined,
   status?: string | null,
-  totalActiveSeats: number = 93,
+  totalActiveSeats: number = 100,
   retopupCount: number = 0,
   currentCyclePushedTrob: number = 0,
   trobPriceUsd: number = CONTRACT_TROB_PEG
