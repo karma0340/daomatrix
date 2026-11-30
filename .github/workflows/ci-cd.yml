@@ -27,6 +27,20 @@ jobs:
     timeout-minutes: 60
 
     steps:
+      - name: Free disk space on runner
+        run: |
+          echo "=== Initial Disk Space ==="
+          df -h /
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/powershell
+          sudo rm -rf /usr/local/share/chromium
+          sudo docker image prune --all --force || true
+          echo "=== Disk Space After Reclaiming ==="
+          df -h /
+
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -47,6 +61,12 @@ jobs:
 
       - name: Build applications
         run: pnpm turbo run build --filter='!@equora/hardhat'
+
+      - name: Prune host build cache before Docker build
+        run: |
+          pnpm store prune || true
+          echo "=== Available Disk Space for Docker ==="
+          df -h /
 
       - name: Validate Docker Compose configuration
         run: docker compose --env-file .env.example config --quiet
