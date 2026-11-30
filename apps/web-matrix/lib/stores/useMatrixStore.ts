@@ -21,6 +21,7 @@ import { useUserStore } from "./useUserStore";
 export interface MatrixState {
   slots: MatrixSlotSummary[];
   selectedSlotNumber: number;
+  hasManuallySelectedSlot?: boolean;
   selectedCycle: number | null;
   slotDetails: MatrixSlotDetails | null;
   slotDetailsCache: Record<string, MatrixSlotDetails>;
@@ -63,6 +64,7 @@ export interface MatrixState {
 export const useMatrixStore = create<MatrixState>((set, get) => ({
   slots: [],
   selectedSlotNumber: 1,
+  hasManuallySelectedSlot: false,
   selectedCycle: null,
   slotDetails: null,
   slotDetailsCache: {},
@@ -88,7 +90,21 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
       // 1. Prioritize live on-chain contract state
       const onChainData = await getOnChainAllSlots(addr);
       if (onChainData && onChainData.length > 0) {
-        set({ slots: onChainData, loadingSlots: false });
+        let activeWorkingSlot = 1;
+        const liveUnlocked = onChainData.slice().reverse().find((s: any) => s?.isUnlocked && (s?.isLive || Number(s?.filledNodes || 0) < 14));
+        if (liveUnlocked) {
+          activeWorkingSlot = Number(liveUnlocked.slotNumber || 1);
+        } else {
+          const highestUnlocked = onChainData.slice().reverse().find((s: any) => s?.isUnlocked);
+          if (highestUnlocked) {
+            activeWorkingSlot = Number(highestUnlocked.slotNumber || 1);
+          }
+        }
+        set({
+          slots: onChainData,
+          loadingSlots: false,
+          ...(get().hasManuallySelectedSlot ? {} : { selectedSlotNumber: activeWorkingSlot }),
+        });
         return;
       }
     } catch (err: any) {
@@ -118,6 +134,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
     // If already verified & cached in memory, display instantly with 0ms delay!
     if (cached) {
       set({
+        hasManuallySelectedSlot: true,
         selectedSlotNumber: slotNum,
         selectedCycle: targetCycleNorm,
         slotDetails: cached,
@@ -125,6 +142,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
       });
     } else if (isChangingView || !get().slotDetails) {
       set({
+        hasManuallySelectedSlot: true,
         selectedSlotNumber: slotNum,
         selectedCycle: targetCycleNorm,
         slotDetails: null,
@@ -132,6 +150,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
       });
     } else {
       set({
+        hasManuallySelectedSlot: true,
         selectedSlotNumber: slotNum,
         selectedCycle: targetCycleNorm,
       });
@@ -316,6 +335,22 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
         const availableWithdrawTrob = totalEarnedTrob;
         const filledCount = onChainDetails?.filledNodes ?? 0;
         const effectiveHighestSlot = isUserRegistered ? (onChainProf?.highestUnlockedSlot || 1) : 0;
+        let activeWorkingSlot = 1;
+        if (Array.isArray(onChainAllSlots) && onChainAllSlots.length > 0) {
+          const liveUnlocked = onChainAllSlots.slice().reverse().find((s: any) => s?.isUnlocked && (s?.isLive || Number(s?.filledNodes || 0) < 14));
+          if (liveUnlocked) {
+            activeWorkingSlot = Number(liveUnlocked.slotNumber || 1);
+          } else {
+            const highestUnlocked = onChainAllSlots.slice().reverse().find((s: any) => s?.isUnlocked);
+            if (highestUnlocked) {
+              activeWorkingSlot = Number(highestUnlocked.slotNumber || 1);
+            }
+          }
+        } else if (effectiveHighestSlot > 1) {
+          activeWorkingSlot = effectiveHighestSlot;
+        } else if (onChainProf?.currentSlot) {
+          activeWorkingSlot = Number(onChainProf.currentSlot);
+        }
         const slot1CostTrob = slot1Cost.costSun > 0
           ? Number((slot1Cost.costSun / 1_000_000).toFixed(2))
           : (liveTrobPrice > 0 ? Number((slot1Cost.costUsd / liveTrobPrice).toFixed(2)) : 0);
@@ -354,7 +389,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
 
         const onChainDashboard: MatrixDashboardOverview = {
           address: addr,
-          currentSlot: isUserRegistered ? (onChainProf?.currentSlot || 1) : 0,
+          currentSlot: isUserRegistered ? activeWorkingSlot : 0,
           highestUnlockedSlot: effectiveHighestSlot,
           totalEarnedTrob,
           totalEarnedUsd,
@@ -366,7 +401,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
           trobPriceUsd: liveTrobPrice,
           rankMilestones: resolvedRankMilestones,
           activeSlotProgress: {
-            slotNumber: isUserRegistered ? (onChainProf?.currentSlot || 1) : 0,
+            slotNumber: isUserRegistered ? activeWorkingSlot : 0,
             filledNodes: filledCount,
             totalNodes: 14,
             cycle: onChainDetails?.currentCycle ?? (isUserRegistered ? 1 : 0),
@@ -410,18 +445,25 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
         };
 
         const currentState = get();
+        const shouldSelectActiveSlot = !currentState.hasManuallySelectedSlot;
+        const targetSelectedSlot = shouldSelectActiveSlot ? activeWorkingSlot : currentState.selectedSlotNumber;
+
         set({
           dashboard: onChainDashboard,
           loadingDashboard: false,
+          ...(shouldSelectActiveSlot ? { selectedSlotNumber: activeWorkingSlot } : {}),
           ...(Array.isArray(onChainAllSlots) && onChainAllSlots.length > 0 ? { slots: onChainAllSlots } : {}),
         });
 
-        // Only populate initial slotDetails when user has not switched away from live Slot 1
-        if (onChainDetails && currentState.selectedSlotNumber === 1 && !currentState.selectedCycle) {
+        // Only populate initial slotDetails when user has not switched away from active slot
+        if (targetSelectedSlot === 1 && onChainDetails && !currentState.selectedCycle) {
           set({
             slotDetails: onChainDetails,
             slotDetailsCache: { ...get().slotDetailsCache, ["1_live"]: onChainDetails },
           });
+        } else if (targetSelectedSlot > 1 && (!currentState.slotDetails || currentState.slotDetails.slotNumber !== targetSelectedSlot)) {
+          // Immediately fetch and cache the active working slot board details
+          get().fetchSlotDetails(targetSelectedSlot, undefined, addr, true).catch(() => {});
         }
 
         // Seamlessly pre-cache historical snapshots in the background for zero-delay instant tree switching
@@ -457,6 +499,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
     set({
       slots: [],
       selectedSlotNumber: 1,
+      hasManuallySelectedSlot: false,
       selectedCycle: null,
       slotDetails: null,
       directMembers: [],

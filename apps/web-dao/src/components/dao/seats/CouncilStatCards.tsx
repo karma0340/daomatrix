@@ -5,7 +5,7 @@ import { User, Clock, Users, AppWindow } from 'lucide-react';
 import { useDaoStats, useTrobPrice } from '@/hooks/useApi';
 
 export const CouncilStatCards: React.FC = () => {
-  const { data: stats, loading: statsLoading } = useDaoStats(30_000);
+  const { data: stats, loading: statsLoading } = useDaoStats(4_000);
   const { data: price } = useTrobPrice(30_000);
 
   const isLoaded       = !statsLoading && stats !== null && stats !== undefined && stats.memberCount !== undefined && stats.memberCount > 0;
@@ -61,25 +61,41 @@ export const CouncilStatCards: React.FC = () => {
               <div className="text-base xs:text-lg sm:text-xl font-bold font-sans text-[#14304A] truncate">
                 {!isLoaded ? (
                   <span className="inline-block w-10 h-5 xs:h-6 bg-[#EFF6FF] rounded animate-pulse" />
+                ) : seatsRemaining === 0 || seatsFilled >= 100 ? (
+                  '100 / 100'
                 ) : (
                   `#${nextSeat}`
                 )}
               </div>
-              <div className="text-[10px] sm:text-xs font-medium text-[#4F6D87] truncate">Next in Line</div>
+              <div className="text-[10px] sm:text-xs font-medium text-[#4F6D87] truncate">
+                {seatsRemaining === 0 || seatsFilled >= 100 ? 'Council Formed' : 'Next in Line'}
+              </div>
             </div>
           </div>
           <div className="pt-2 border-t border-[#E2EEF9]/60 flex items-center justify-between gap-1 text-[10px] sm:text-xs min-w-0">
-            <span className="text-emerald-700 font-medium truncate">
-              {!isLoaded ? (
-                <span className="inline-block w-14 h-3 bg-[#EFF6FF] rounded animate-pulse" />
-              ) : (
-                <>Back: <strong className="text-[#14304A]">${cashback}</strong></>
-              )}
-            </span>
-            <span className="inline-flex items-center gap-1 text-[#0E62E4] font-semibold bg-[#EFF6FF] px-1.5 py-0.5 rounded text-[10px] shrink-0">
-              <span className="w-1 h-1 rounded-full bg-[#0E62E4] animate-pulse" />
-              Open
-            </span>
+            {seatsRemaining === 0 || seatsFilled >= 100 ? (
+              <>
+                <span className="text-emerald-700 font-semibold truncate">All Seats Active</span>
+                <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded text-[10px] shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  Completed
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-emerald-700 font-medium truncate">
+                  {!isLoaded ? (
+                    <span className="inline-block w-14 h-3 bg-[#EFF6FF] rounded animate-pulse" />
+                  ) : (
+                    <>Back: <strong className="text-[#14304A]">${cashback}</strong></>
+                  )}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[#0E62E4] font-semibold bg-[#EFF6FF] px-1.5 py-0.5 rounded text-[10px] shrink-0">
+                  <span className="w-1 h-1 rounded-full bg-[#0E62E4] animate-pulse" />
+                  Open
+                </span>
+              </>
+            )}
           </div>
         </div>
 

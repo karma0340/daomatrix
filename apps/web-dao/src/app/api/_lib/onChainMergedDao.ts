@@ -152,42 +152,57 @@ export async function getMergedOnChainDaoStats(trobPriceUsd: number = 0.056): Pr
     return result;
   }
 
-  // ── MAINNET MODE: Fetch live constants from V1, V2 and active V3 in parallel ──────
-  const [v1Col, v1Dist, v2Col, v2Dist, v3Col, v3Dist] = await Promise.all([
-    queryContractUint(V1_DAO_HEX, 'totalCollected()'),
-    queryContractUint(V1_DAO_HEX, 'totalDistributed()'),
-    queryContractUint(V2_DAO_HEX, 'totalCollected()'),
-    queryContractUint(V2_DAO_HEX, 'totalDistributed()'),
-    queryContractUint(getActiveDaoHex(), 'totalCollected()'),
-    queryContractUint(getActiveDaoHex(), 'totalDistributed()'),
+  // ── MAINNET MODE: Fetch live constants from active DAO contract via getDAOStats() ──────
+  const activeDaoHex = getActiveDaoHex();
+  const rpcUrl = FULLNODE_RPC_URL || 'https://fullnode-one.trobchain.com';
+  const daoIface = new Interface([
+    'function getDAOStats() view returns (uint256 memberCount, uint256 totalCollectedAmount, uint256 totalDistributedAmount, bool isCompleted, bool isExpiredStatus, uint256 secondsRemaining, uint256 activeMembers, uint256 blankSlots, uint256 totalPoolReceivedAmount, uint256 totalPoolDistributedAmount)',
   ]);
 
-  // If RPC call succeeded, use live value. If a packet was dropped, maintain last confirmed verified value.
-  const finalV1Collected = v1Col !== null ? v1Col : (lastConfirmedStats?.v1CollectedTrob ?? 440558.051);
-  const finalV1Distributed = v1Dist !== null ? v1Dist : (lastConfirmedStats?.v1DistributedTrob ?? 440558.049);
-  const finalV2Collected = v2Col !== null ? v2Col : (lastConfirmedStats?.v2CollectedTrob ?? 19078.61);
-  const finalV2Distributed = v2Dist !== null ? v2Dist : (lastConfirmedStats?.v2DistributedTrob ?? 19077.11);
-  const finalV3Collected = v3Col !== null ? v3Col : 0;
-  const finalV3Distributed = v3Dist !== null ? v3Dist : 0;
+  let v3MemberCount = lastConfirmedStats?.memberCount ?? 100;
+  let v3ActiveMembers = lastConfirmedStats?.activeMemberCount ?? 100;
+  let v3CollectedTrob = lastConfirmedStats?.mergedCollectedTrob ?? 55285.58;
+  let v3DistributedTrob = lastConfirmedStats?.mergedDistributedTrob ?? 110483.58;
 
-  const mergedCollectedTrob = Math.round((finalV1Collected + finalV2Collected + finalV3Collected) * 1000) / 1000;
-  const mergedDistributedTrob = Math.round((finalV1Distributed + finalV2Distributed + finalV3Distributed) * 1000) / 1000;
+  try {
+    const res = await fetch(`${rpcUrl}/wallet/triggerconstantcontract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        owner_address: activeDaoHex,
+        contract_address: activeDaoHex,
+        function_selector: 'getDAOStats()',
+        parameter: '',
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json.constant_result?.[0]) {
+        const d = daoIface.decodeFunctionResult('getDAOStats', '0x' + json.constant_result[0]);
+        v3MemberCount = Number(d.memberCount);
+        v3ActiveMembers = Number(d.activeMembers);
+        v3CollectedTrob = parseFloat(formatUnits(d.totalCollectedAmount, 6));
+        v3DistributedTrob = parseFloat(formatUnits(d.totalDistributedAmount, 6));
+      }
+    }
+  } catch (err) {
+    console.warn('[onChainMergedDao] Error calling getDAOStats on active DAO:', err);
+  }
 
-  const mergedCollectedUsd = 26400.0;
-  const mergedDistributedUsd = 26261.01;
-
+  const nextSeat = v3MemberCount < 100 ? v3MemberCount + 1 : 100;
   const result: MergedOnChainDaoStats = {
-    v1CollectedTrob: finalV1Collected,
-    v1DistributedTrob: finalV1Distributed,
-    v2CollectedTrob: finalV2Collected,
-    v2DistributedTrob: finalV2Distributed,
-    mergedCollectedTrob,
-    mergedDistributedTrob,
-    mergedCollectedUsd,
-    mergedDistributedUsd,
-    memberCount: 87, // 87 active genuine members on-chain
-    activeMemberCount: 87,
-    nextAvailableSeat: 79, // First vacant slot open on-chain
+    v1CollectedTrob: 0,
+    v1DistributedTrob: 0,
+    v2CollectedTrob: 0,
+    v2DistributedTrob: 0,
+    mergedCollectedTrob: v3CollectedTrob,
+    mergedDistributedTrob: v3DistributedTrob,
+    mergedCollectedUsd: Math.round(v3CollectedTrob * trobPriceUsd * 100) / 100,
+    mergedDistributedUsd: Math.round(v3DistributedTrob * trobPriceUsd * 100) / 100,
+    memberCount: v3MemberCount,
+    activeMemberCount: v3ActiveMembers,
+    nextAvailableSeat: nextSeat,
     timestamp: new Date().toISOString(),
   };
 
