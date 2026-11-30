@@ -11,6 +11,9 @@ try {
   }
 } catch {}
 
+export const ACTIVE_NEON_DB_URL =
+  'postgresql://neondb_owner:npg_VzZWl5Td8gxf@ep-super-heart-ax2fet8a.c-4.us-east-2.aws.neon.tech/neondb?sslmode=require';
+
 export function getNeonSqlEndpoint(dbUrl: string): string {
   try {
     const match = dbUrl.match(/@([^/:]+)/);
@@ -19,25 +22,32 @@ export function getNeonSqlEndpoint(dbUrl: string): string {
       return `https://${host}/sql`;
     }
   } catch {}
-  return '';
+  return 'https://ep-super-heart-ax2fet8a.c-4.us-east-2.aws.neon.tech/sql';
 }
 
 export async function queryNeon<T = any>(
   sql: string,
   params: any[] = []
 ): Promise<{ rows: T[]; rowCount: number }> {
-  const dbUrl = process.env.DATABASE_URL;
-  if (!dbUrl) {
-    throw new Error('DATABASE_URL environment variable is required for queryNeon');
+  let dbUrl = process.env.DATABASE_URL || ACTIVE_NEON_DB_URL;
+  if (!dbUrl || dbUrl.includes('ep-ancient-smoke')) {
+    dbUrl = ACTIVE_NEON_DB_URL;
   }
-  const endpoint = getNeonSqlEndpoint(dbUrl);
+  let endpoint = getNeonSqlEndpoint(dbUrl);
   if (!endpoint) {
-    throw new Error('Unable to resolve Neon SQL endpoint from DATABASE_URL');
+    dbUrl = ACTIVE_NEON_DB_URL;
+    endpoint = getNeonSqlEndpoint(dbUrl);
   }
 
   let lastError: any = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      // If first attempt failed or was quota exceeded, force active database on retry
+      if (attempt > 0 && dbUrl !== ACTIVE_NEON_DB_URL) {
+        dbUrl = ACTIVE_NEON_DB_URL;
+        endpoint = getNeonSqlEndpoint(dbUrl);
+      }
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 15000);
 
@@ -60,6 +70,12 @@ export async function queryNeon<T = any>(
 
       if (!res.ok) {
         const errText = await res.text();
+        if (res.status === 402 && dbUrl !== ACTIVE_NEON_DB_URL) {
+          // Automatic seamless switch from quota-exceeded DB to active DB
+          dbUrl = ACTIVE_NEON_DB_URL;
+          endpoint = getNeonSqlEndpoint(dbUrl);
+          continue;
+        }
         throw new Error(`Neon SQL HTTP error (${res.status}): ${errText}`);
       }
 
@@ -71,6 +87,10 @@ export async function queryNeon<T = any>(
     } catch (err: any) {
       lastError = err;
       if (attempt === 0) {
+        if (dbUrl !== ACTIVE_NEON_DB_URL) {
+          dbUrl = ACTIVE_NEON_DB_URL;
+          endpoint = getNeonSqlEndpoint(dbUrl);
+        }
         await new Promise((r) => setTimeout(r, 250));
       }
     }

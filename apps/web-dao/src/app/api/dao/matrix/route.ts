@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
         const countRes = await queryNeon<any>(
           `SELECT count(*)::int as count FROM "DaoMember" WHERE LOWER(status) NOT IN ('vacant', 'blank')`
         );
-        activeDaoCount = countRes.rows[0]?.count || 87;
+        activeDaoCount = countRes.rows[0]?.count || 100;
       }
     }
 

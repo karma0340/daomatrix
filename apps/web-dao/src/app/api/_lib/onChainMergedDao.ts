@@ -274,44 +274,6 @@ export async function getMemberOnChainFinancials(
     }
   }
 
-  // Underfunded quarantine map applies exclusively to Mainnet historical migration
-  if (IS_MAINNET) {
-    const underfundedQuarantineMap: Record<string, { position: number; unearnedDebtTrob: number; initialV1DepositTrob: number }> = {
-      'tquggb4jz81yjdyd4l3ykbfux21smpnkwm': { position: 79, unearnedDebtTrob: 580.28, initialV1DepositTrob: 1.5 },
-      'tnxrvazbgr4jafp2pcuyacmk6ucbs8qajc': { position: 80, unearnedDebtTrob: 580.26, initialV1DepositTrob: 1.5 },
-      'ttxpqbmvx7kvy2wgsehp1htjn9nwzu53gt': { position: 84, unearnedDebtTrob: 384.23, initialV1DepositTrob: 1.5 },
-      'tcq3cbp2ngdtucnk4hyyyuaaftpuahvvjn': { position: 85, unearnedDebtTrob: 384.21, initialV1DepositTrob: 1.5 },
-      'tjee83cgsmysb6grbm5jnx2v1facogpu4b': { position: 90, unearnedDebtTrob: 129.86, initialV1DepositTrob: 5.0 },
-      'ttz5ptt3dc7rma3p6rnvvhuuoya5vulmdh': { position: 91, unearnedDebtTrob: 129.80, initialV1DepositTrob: 5.0 },
-    };
-
-    const quarantined = underfundedQuarantineMap[b58.toLowerCase()];
-    if (quarantined) {
-      const quarantinedMember: MemberOnChainFinancials = {
-        address: b58,
-        position: quarantined.position,
-        isMember: false,
-        status: 'vacant',
-        userInflowUsd: 0,
-        userInflowTrob: quarantined.initialV1DepositTrob,
-        userOutflowUsd: 0,
-        userOutflowTrob: 0,
-        userNetReturnUsd: 0,
-        userMultiplier: 0,
-        retopupCount: 0,
-        underfundedAudit: {
-          wasUnderfunded: true,
-          unearnedDebtTrob: quarantined.unearnedDebtTrob,
-          initialV1DepositTrob: quarantined.initialV1DepositTrob,
-          recovered: true,
-          note: 'Reservation expired without funding. Unearned payouts quarantined; earnings reset to 0.',
-        },
-      };
-      memberCache.set(cacheKey, { data: quarantinedMember, time: now });
-      return quarantinedMember;
-    }
-  }
-
   if (!isMember || !position || position === 0) {
     const nonMember: MemberOnChainFinancials = {
       address: b58,
@@ -362,19 +324,6 @@ export async function getMemberOnChainFinancials(
       userInflowUsd = 300.0;
       userInflowTrob = 6386.51;
       userOutflowTrob = 73.41;
-    } else if ([79, 80, 84, 85, 90, 91].includes(position)) {
-      status = 'vacant';
-      const initDeposit = [90, 91].includes(position) ? 5.0 : 1.5;
-      userInflowUsd = 0;
-      userInflowTrob = initDeposit;
-      userOutflowTrob = 0;
-      underfundedAudit = {
-        wasUnderfunded: true,
-        unearnedDebtTrob: position === 79 ? 580.28 : position === 80 ? 580.26 : position === 84 ? 384.23 : position === 85 ? 384.21 : 129.86,
-        initialV1DepositTrob: initDeposit,
-        recovered: true,
-        note: 'Reservation expired without funding. Unearned payouts quarantined; earnings reset to 0.',
-      };
     }
   }
 

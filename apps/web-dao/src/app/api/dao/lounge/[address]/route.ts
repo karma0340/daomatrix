@@ -39,7 +39,7 @@ export async function GET(
             const countRes = await queryNeon<any>(
               `SELECT COUNT(*) as cnt FROM "DaoMember" WHERE LOWER(status) NOT IN ('vacant', 'blank')`
             );
-            const dbActive = parseInt(countRes.rows[0]?.cnt || '87', 10);
+            const dbActive = parseInt(countRes.rows[0]?.cnt || '100', 10);
             activeCount = Math.max(1, dbActive);
           } catch {}
         }

@@ -368,7 +368,7 @@ export async function GET(req: NextRequest) {
           const eco = calculateMemberCycleAndLifetime(
             r.position,
             effStatus,
-            total || 87,
+            total || 100,
             retopupCount,
             pushedAmt,
             CONTRACT_TROB_PEG
