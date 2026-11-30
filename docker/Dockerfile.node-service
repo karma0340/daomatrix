@@ -10,7 +10,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates openssl \
     && rm -rf /var/lib/apt/lists/* \
     && corepack enable \
-    && corepack prepare pnpm@11.8.0 --activate \
+    && corepack prepare pnpm@9.15.4 --activate \
     && pnpm config set store-dir /pnpm/store
 WORKDIR /workspace
 
@@ -35,6 +35,8 @@ RUN --mount=type=cache,id=equora-pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile
 
 FROM dependencies AS builder
+
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 
 ARG SERVICE_PACKAGE
 ARG SERVICE_DIR
