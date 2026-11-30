@@ -82,7 +82,8 @@ jobs:
     needs: ci
     if: >-
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/devops' || github.ref == 'refs/heads/developer') &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      secrets.UTHO_HOST != ''
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     concurrency:
