@@ -108,7 +108,7 @@ export function useMatrixUser() {
     // Immediate initial sync
     refreshAll(true, true);
 
-    // 12-second live polling interval directly verifying against blockchain state smoothly
+    // 4-second live polling interval directly verifying against blockchain state smoothly
     const interval = setInterval(() => {
       const s = useMatrixStore.getState().selectedSlotNumber || 1;
       const c = useMatrixStore.getState().selectedCycle ?? undefined;
@@ -119,9 +119,9 @@ export function useMatrixUser() {
         fetchEarnings(undefined, true),
         fetchSlotDetails(s, c, undefined, true),
       ]).catch((err) => {
-        console.warn("[12s-ChainSync] Live blockchain polling notice:", err?.message);
+        console.warn("[4s-ChainSync] Live blockchain polling notice:", err?.message);
       });
-    }, 12000);
+    }, 4000);
 
     return () => clearInterval(interval);
   }, [

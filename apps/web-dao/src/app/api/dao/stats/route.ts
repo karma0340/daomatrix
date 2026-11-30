@@ -9,7 +9,7 @@ import { Interface, formatUnits } from 'ethers';
 
 export const dynamic = 'force-dynamic';
 
-// Ultra-fast in-memory cache (3s for live DB stats, 30s for TROB market price)
+// Ultra-fast in-memory cache (3s for live DB/on-chain stats, 30s for TROB market price)
 let cachedStatsData: any = null;
 let cachedStatsTime = 0;
 let cachedTrobPrice = 0.057097;
@@ -17,7 +17,7 @@ let cachedTrobPriceTime = 0;
 
 export async function GET() {
   const now = Date.now();
-  if (cachedStatsData && now - cachedStatsTime < 10000) {
+  if (cachedStatsData && now - cachedStatsTime < 3000) {
     return NextResponse.json({ success: true, data: cachedStatsData });
   }
 
@@ -152,15 +152,15 @@ export async function GET() {
   const entryFeeBtt = Math.round((entryFeeUsd / livePrice) * 100) / 100;
   const earningsCapBtt = Math.round((earningsCapUsd / livePrice) * 100) / 100;
 
-  let memberCount = 87;
-  let nextAvailableSeat = 79;
-  let rawDbCollectedBTT = 0;
-  let rawDbDistributedBTT = 0;
-
-  // 1. Fetch live Merged On-Chain Data directly from TrobChain (V1 + V2)
+  // 1. Fetch live Merged On-Chain Data directly from TrobChain (authoritative source of truth)
   const mergedOnChain = await getMergedOnChainDaoStats(trobPriceUsd);
 
-  // 2. Fetch Neon DB stats
+  let memberCount = mergedOnChain.memberCount || 100;
+  let nextAvailableSeat = mergedOnChain.nextAvailableSeat || 100;
+  let rawDbCollectedBTT = mergedOnChain.mergedCollectedTrob || 55285.58;
+  let rawDbDistributedBTT = mergedOnChain.mergedDistributedTrob || 110483.58;
+
+  // 2. Fetch Neon DB stats if available
   try {
     const combinedRes = await queryNeon<{
       total_count: string;
@@ -178,10 +178,10 @@ export async function GET() {
        FROM "DaoMember"`
     );
     if (combinedRes.rows.length > 0) {
-      memberCount = parseInt(combinedRes.rows[0].active_count || combinedRes.rows[0].total_count, 10) || 87;
-      nextAvailableSeat = Number(combinedRes.rows[0].next_seat) || 79;
-      rawDbCollectedBTT = parseFloat(combinedRes.rows[0].total_collected) || 0;
-      rawDbDistributedBTT = parseFloat(combinedRes.rows[0].total_distributed) || 0;
+      memberCount = parseInt(combinedRes.rows[0].active_count || combinedRes.rows[0].total_count, 10) || mergedOnChain.memberCount;
+      nextAvailableSeat = Number(combinedRes.rows[0].next_seat) || mergedOnChain.nextAvailableSeat;
+      rawDbCollectedBTT = parseFloat(combinedRes.rows[0].total_collected) || mergedOnChain.mergedCollectedTrob;
+      rawDbDistributedBTT = parseFloat(combinedRes.rows[0].total_distributed) || mergedOnChain.mergedDistributedTrob;
     }
   } catch (err) {
     console.warn('[dao stats] Neon DB combined query note:', err);

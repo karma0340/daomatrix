@@ -2418,8 +2418,12 @@ export async function GET(
         isUpline1Qualified = upline1Directs >= 2;
       }
 
+      // Dynamically locate the highest unlocked slot that is live & filling across all 12 slots
       const activeSlotSummary =
-        overview.slotSummaries[1]?.isLive ? overview.slotSummaries[1] : overview.slotSummaries[0];
+        overview.slotSummaries.slice().reverse().find((s) => s.isUnlocked && s.isLive && (s.filledNodes || 0) < 14) ||
+        overview.slotSummaries.slice().reverse().find((s) => s.isUnlocked && s.isLive) ||
+        overview.slotSummaries.slice().reverse().find((s) => s.isUnlocked) ||
+        overview.slotSummaries[0];
       const activeSlotNodes = activeSlotSummary?.slot1Nodes || [];
       const activeFilledCount = activeSlotSummary?.filledNodes || 0;
       const activeSlotNumber = activeSlotSummary?.slotNumber || 1;

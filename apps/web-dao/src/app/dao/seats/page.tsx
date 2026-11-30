@@ -36,11 +36,11 @@ export default function CouncilSeatsPage() {
   const activeAddress = wallet.base58Address || wallet.hexAddress;
 
   const { data: price } = useTrobPrice(30_000);
-  const { data: memberData, loading: memberLoading, refetch: refetchMember } = useDaoMember(activeAddress, 15_000);
+  const { data: memberData, loading: memberLoading, refetch: refetchMember } = useDaoMember(activeAddress, 4_000);
 
-  // Fetch all 100 members from live backend API with 15s live polling
+  // Fetch all 100 members from live backend API with 4s live polling
   const { data: membersPayload, loading: membersLoading, refetch: refetchMembers } =
-    useApi<ApiMembersPayload>('/api/dao/members?page=1&limit=100', { pollMs: 15_000 });
+    useApi<ApiMembersPayload>('/api/dao/members?page=1&limit=100', { pollMs: 4_000 });
 
   const isMemberLoading = Boolean(wallet.isConnected && activeAddress && memberLoading && !memberData);
   const isSeatsLoading  = Boolean(!membersPayload && membersLoading);
