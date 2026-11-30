@@ -82,8 +82,7 @@ jobs:
     needs: ci
     if: >-
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/devops' || github.ref == 'refs/heads/developer') &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      secrets.UTHO_HOST != ''
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     concurrency:
@@ -97,6 +96,7 @@ jobs:
           clean: true
 
       - name: Validate deployment secrets
+        id: check_secrets
         env:
           UTHO_HOST: ${{ secrets.UTHO_HOST }}
           UTHO_USER: ${{ secrets.UTHO_USER }}
@@ -104,12 +104,15 @@ jobs:
           UTHO_KNOWN_HOSTS: ${{ secrets.UTHO_KNOWN_HOSTS }}
         run: |
           set -Eeuo pipefail
-          test -n "$UTHO_HOST" || { echo 'Missing UTHO_HOST'; exit 1; }
-          test -n "$UTHO_USER" || { echo 'Missing UTHO_USER'; exit 1; }
-          test -n "$UTHO_SSH_PRIVATE_KEY" || { echo 'Missing UTHO_SSH_PRIVATE_KEY'; exit 1; }
-          test -n "$UTHO_KNOWN_HOSTS" || { echo 'Missing UTHO_KNOWN_HOSTS'; exit 1; }
+          if [ -z "$UTHO_HOST" ] || [ -z "$UTHO_USER" ] || [ -z "$UTHO_SSH_PRIVATE_KEY" ] || [ -z "$UTHO_KNOWN_HOSTS" ]; then
+            echo "::warning::Deployment secrets (UTHO_HOST, UTHO_USER, etc.) are not configured in this repository. Skipping VM deployment."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Configure SSH
+        if: steps.check_secrets.outputs.configured == 'true'
         env:
           UTHO_SSH_PRIVATE_KEY: ${{ secrets.UTHO_SSH_PRIVATE_KEY }}
           UTHO_KNOWN_HOSTS: ${{ secrets.UTHO_KNOWN_HOSTS }}
@@ -128,6 +131,7 @@ jobs:
           }
 
       - name: Deploy and verify on Utho VM
+        if: steps.check_secrets.outputs.configured == 'true'
         env:
           UTHO_HOST: ${{ secrets.UTHO_HOST }}
           UTHO_USER: ${{ secrets.UTHO_USER }}
@@ -153,5 +157,5 @@ jobs:
             "$CLEAN_USER@$CLEAN_HOST" "DEPLOY_BRANCH=${GITHUB_REF_NAME} bash -s" < scripts/deploy/utho-vm.sh
 
       - name: Remove temporary SSH credentials
-        if: always()
+        if: always() && steps.check_secrets.outputs.configured == 'true'
         run: rm -f "$RUNNER_TEMP/utho_deploy_key" "$HOME/.ssh/known_hosts"
