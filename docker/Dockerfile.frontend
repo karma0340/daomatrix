@@ -98,12 +98,15 @@ ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
 
 COPY . .
 RUN pnpm --filter equora-app build
-RUN CI=true pnpm install --prod --filter=equora-app --frozen-lockfile --ignore-scripts
 RUN set -eux; \
     rm -rf /out; \
-    mkdir -p /out/apps/web-dao; \
+    mkdir -p /out; \
     cp package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc /out/; \
-    cp apps/web-dao/package.json /out/apps/web-dao/package.json; \
+    for manifest in apps/*/package.json packages/*/package.json; do \
+      target="/out/${manifest}"; \
+      mkdir -p "$(dirname "${target}")"; \
+      cp "${manifest}" "${target}"; \
+    done; \
     cp -R apps/web-dao/.next /out/apps/web-dao/.next; \
     cp -R apps/web-dao/public /out/apps/web-dao/public; \
     cp apps/web-dao/next.config.mjs /out/apps/web-dao/next.config.mjs

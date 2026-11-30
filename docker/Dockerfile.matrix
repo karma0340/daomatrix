@@ -80,12 +80,15 @@ ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
 
 COPY . .
 RUN pnpm --filter @equora/web-matrix build
-RUN CI=true pnpm install --prod --filter=@equora/web-matrix --frozen-lockfile --ignore-scripts
 RUN set -eux; \
     rm -rf /out; \
-    mkdir -p /out/apps/web-matrix; \
+    mkdir -p /out; \
     cp package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc /out/; \
-    cp apps/web-matrix/package.json /out/apps/web-matrix/package.json; \
+    for manifest in apps/*/package.json packages/*/package.json; do \
+      target="/out/${manifest}"; \
+      mkdir -p "$(dirname "${target}")"; \
+      cp "${manifest}" "${target}"; \
+    done; \
     cp -R apps/web-matrix/.next /out/apps/web-matrix/.next; \
     cp -R apps/web-matrix/public /out/apps/web-matrix/public; \
     cp apps/web-matrix/next.config.ts /out/apps/web-matrix/next.config.ts
