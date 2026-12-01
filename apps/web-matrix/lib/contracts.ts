@@ -609,20 +609,7 @@ export async function getOnChainSlotDetails(
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data && Array.isArray(json.data.nodes) && json.data.nodes.length === 14) {
-          // If we asked for an archived cycle snapshot, make sure API returned a true snapshot
-          if (targetCycle && (json.data.snapshotCount ?? 0) >= targetCycle && !json.data.isViewingSnapshot) {
-            // Fall through to direct on-chain RPC query below to get historical snapshot!
-          } else {
-            const snapCnt = Math.max(
-              json.data.snapshotCount ?? 0,
-              json.data.recyclesCount ?? 0,
-              Math.max(0, (json.data.currentCycle ?? 1) - 1)
-            );
-            return {
-              ...json.data,
-              snapshotCount: snapCnt,
-            };
-          }
+          return json.data;
         }
       }
     } catch { }
@@ -1065,11 +1052,11 @@ export async function getOnChainQualification(userAddress: string): Promise<{ is
 }
 
 /** Fetch all 12 slots summary status directly from on-chain smart contract */
-export async function getOnChainAllSlots(userAddress: string): Promise<any[]> {
+export async function getOnChainAllSlots(userAddress: string, targetCycle?: number): Promise<any[]> {
   const userHex = toHexAddress(userAddress);
   if (typeof window !== "undefined" && userHex && userHex !== "0x0000000000000000000000000000000000000000") {
     try {
-      const res = await fetch(`/api/matrix/slots/${userHex}`);
+      const res = await fetch(`/api/matrix/slots/${userHex}${targetCycle ? `?cycle=${targetCycle}` : ""}`);
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data) && json.data.length === 12) {

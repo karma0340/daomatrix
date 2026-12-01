@@ -265,9 +265,9 @@ export function HeaderSearchBar({ className = "" }: HeaderSearchBarProps) {
       {
         id: "cycle-snapshot-1",
         category: "CYCLE",
-        title: "Cycle #1 Fulfilled Archive",
-        subtitle: "Inspect historical 14/14 settled nodes snapshot and P2P payouts",
-        badge: "Cycle 1 Snapshot",
+        title: "Cycle #01 (Slots 1–12)",
+        subtitle: "Inspect Cycle #01 slots, completed boards, and live P2P payouts",
+        badge: "Cycle #01",
         icon: <RotateCcw className="w-4 h-4 text-emerald-600" />,
         keywords: ["cycle 1", "c1", "snapshot 1", "cycle snapshot", "history", "fulfilled"],
         action: () => {
@@ -279,7 +279,7 @@ export function HeaderSearchBar({ className = "" }: HeaderSearchBarProps) {
           router.push("/dashboard");
           setIsOpen(false);
           setMobileModalOpen(false);
-          toast.info("Snapshot Loaded", "Viewing Archived Snapshot of Cycle #1 (14/14 Fulfilled)");
+          toast.info("Cycle #01 Selected", "Viewing Cycle #01 (Slots 1–12)");
         },
       }
     );

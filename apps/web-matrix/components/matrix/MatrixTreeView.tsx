@@ -58,11 +58,7 @@ export function MatrixTreeView(props: MatrixTreeViewProps = {}) {
   const slotCost = getSlotCost(selectedSlotNumber);
   const snapshotCount = isSlotUnlocked ? ((slotDetails as any)?.snapshotCount ?? 0) : 0;
   const isViewingSnapshot = isSlotUnlocked && Boolean((slotDetails as any)?.isViewingSnapshot);
-  const slot12Summary = slots?.find((s) => s.slotNumber === 12);
-  const isGlobalCycle2Unlocked = Boolean(
-    (slotDetails as any)?.globalCycle >= 2 ||
-    (slot12Summary && (slot12Summary.recyclesCount > 0 || slot12Summary.currentCycle >= 2))
-  );
+  const activeGlobalCycle = Math.max(1, Number((slotDetails as any)?.globalCycle ?? 1));
   const liveFilledCount = isSlotUnlocked
     ? (isViewingSnapshot
         ? ((useMatrixStore.getState().slotDetailsCache[`${selectedSlotNumber}_live`]?.nodes?.filter((n: any) => n?.filled).length) ?? 0)
@@ -371,31 +367,49 @@ export function MatrixTreeView(props: MatrixTreeViewProps = {}) {
               <>
                 {/* Unified Global Cycle Pill */}
                 <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-full border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => selectSlotStore(selectedSlotNumber, undefined, address || undefined)}
-                    className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-600 text-white shadow-xs transition-all cursor-pointer flex items-center gap-1"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>Cycle #01 (Active)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isGlobalCycle2Unlocked) {
-                        selectSlotStore(selectedSlotNumber, undefined, address || undefined);
-                      } else {
-                        toast.info(
-                          "Cycle #02 Locked",
-                          "Cycle #02 unlocks automatically when all 12 slots in Cycle #01 (168 positions total) are completed on-chain."
-                        );
-                      }
-                    }}
-                    className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold text-slate-400 hover:text-slate-600 hover:bg-slate-200/40 transition-all cursor-pointer flex items-center gap-1"
-                  >
-                    {!isGlobalCycle2Unlocked && <Lock className="w-2.5 h-2.5 text-slate-400" />}
-                    <span>Cycle #02 (Locked)</span>
-                  </button>
+                  {Array.from({ length: activeGlobalCycle }, (_, idx) => {
+                    const cNum = idx + 1;
+                    const isSettledCycle = cNum < activeGlobalCycle;
+                    const isSelected = (storeSelectedCycle ?? activeGlobalCycle) === cNum;
+                    return (
+                      <button
+                        key={cNum}
+                        type="button"
+                        onClick={() => {
+                          useMatrixStore.getState().fetchSlots(address || undefined, true, cNum);
+                          selectSlotStore(selectedSlotNumber, cNum !== activeGlobalCycle ? cNum : undefined, address || undefined);
+                        }}
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold transition-all cursor-pointer flex items-center gap-1 ${
+                          isSelected
+                            ? "bg-blue-600 text-white shadow-xs"
+                            : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? "bg-emerald-400 animate-pulse" : "bg-emerald-500"}`} />
+                        <span>Cycle #{String(cNum).padStart(2, "0")} {isSettledCycle ? "(Settled)" : "(Active)"}</span>
+                      </button>
+                    );
+                  })}
+                  {(() => {
+                    const nextLocked = activeGlobalCycle + 1;
+                    const nextStr = String(nextLocked).padStart(2, "0");
+                    const curStr = String(activeGlobalCycle).padStart(2, "0");
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          toast.info(
+                            `Cycle #${nextStr} Locked`,
+                            `Cycle #${nextStr} unlocks automatically when all 12 slots in Cycle #${curStr} (168 positions total) are completed on-chain.`
+                          )
+                        }
+                        className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold text-slate-400 hover:text-slate-600 hover:bg-slate-200/40 transition-all cursor-pointer flex items-center gap-1"
+                      >
+                        <Lock className="w-2.5 h-2.5 text-slate-400" />
+                        <span>Cycle #{nextStr} (Locked)</span>
+                      </button>
+                    );
+                  })()}
                 </div>
               </>
             )}
@@ -405,9 +419,9 @@ export function MatrixTreeView(props: MatrixTreeViewProps = {}) {
               ? `Slot #${String(selectedSlotNumber).padStart(2, "0")} is currently locked. Unlocks automatically at $0 cost.`
               : isTreeLoading
               ? `Syncing Slot #${String(selectedSlotNumber).padStart(2, "0")} live from TrobChain...`
-              : isViewingSnapshot
-              ? `Slot #${String(selectedSlotNumber).padStart(2, "0")} • 14/14 Seats Settled 🏆 • On-Chain Verified`
-              : `Slot #${String(selectedSlotNumber).padStart(2, "0")} • ${liveFilledCount} / 14 Nodes Filled${snapshotCount > 0 ? ` • ${snapshotCount} Completed Round${snapshotCount > 1 ? "s" : ""} Settled` : ""} • Cycle #01 Active`}
+              : isViewingSnapshot || (slotDetails as any)?.isCompleted || liveFilledCount >= 14
+              ? `Slot #${String(selectedSlotNumber).padStart(2, "0")} • 14/14 Seats Settled 🏆 • Cycle #${String(currentCycle || activeGlobalCycle).padStart(2, "0")} (Completed) • On-Chain Verified`
+              : `Slot #${String(selectedSlotNumber).padStart(2, "0")} • ${liveFilledCount} / 14 Nodes Filled • Cycle #${String(currentCycle || activeGlobalCycle).padStart(2, "0")} Active`}
           </p>
         </div>
 
@@ -652,7 +666,7 @@ export function MatrixTreeView(props: MatrixTreeViewProps = {}) {
               </div>
             )}
             <div
-              onClick={() => toast.info("Your Matrix Root", `Active in Slot #${selectedSlotNumber}, Round #${currentCycle}`)}
+              onClick={() => toast.info("Your Matrix Root", `Active in Slot #${selectedSlotNumber}, Cycle #${currentCycle}`)}
               className="px-4 py-1.5 rounded-full bg-[#2563eb] text-white text-[12px] font-extrabold shadow-[0_0_18px_rgba(37,99,235,0.45)] cursor-pointer"
             >
               YOU

@@ -1562,12 +1562,31 @@ function isOwnerDirectSeat(
   return PAYING_SEATS.includes(position);
 }
 
+interface RawBoardDetail {
+  nodeAddresses: string[];
+  nodeCodes: number[];
+  nodeMemberIds: number[];
+  payoutRecipients: string[];
+  payoutTypes: number[];
+}
+
+interface SequentialBoardEntry {
+  displaySlot: number;
+  displayCycle: number;
+  rawSlot: number;
+  rawCycle: number;
+  isCompleted: boolean;
+  completedAt: number;
+  detail: RawBoardDetail;
+}
+
 interface SlotSummaryItem {
   slotNumber: number;
   cost: number;
   costTrob: number;
   isUnlocked: boolean;
   isLive: boolean;
+  isCompleted?: boolean;
   currentCycle: number;
   snapshotCount: number;
   recyclesCount: number;
@@ -1585,12 +1604,65 @@ interface SlotSummaryItem {
   }>;
 }
 
-async function collectUserSlotsOverview(ethHex: string) {
-  const [userSlots, stats, costInfo, trobPriceUsd6] = await Promise.all([
+function computeBoardEconomics(
+  nodeAddresses: string[],
+  payoutRecipients: string[],
+  payoutTypes: number[],
+  unitCostUsd: number,
+  trobPriceUsd: number,
+  ownerEthHex: string
+) {
+  let filledNodes = 0;
+  let paidSeats = 0;
+  for (let p = 0; p < 14; p++) {
+    const addr = nodeAddresses?.[p];
+    if (isNonZeroAddress(addr)) filledNodes++;
+    if (
+      isOwnerDirectSeat(
+        p + 1,
+        addr,
+        payoutRecipients?.[p],
+        payoutTypes?.[p],
+        ownerEthHex
+      )
+    ) {
+      paidSeats++;
+    }
+  }
+  const earnedUsd = Number((paidSeats * unitCostUsd).toFixed(2));
+  const earnedTrob =
+    trobPriceUsd > 0 && earnedUsd > 0
+      ? Number((earnedUsd / trobPriceUsd).toFixed(2))
+      : 0;
+  return { filledNodes, paidSeats, earnedUsd, earnedTrob };
+}
+
+async function fetchSnapshotWithFallback(
+  ethHex: string,
+  slotNumber: number,
+  snapIndex: number
+) {
+  const detail = await getCycleSnapshotDetail(ethHex, slotNumber, snapIndex).catch(() => null);
+  if (detail && detail.nodeAddresses && detail.nodeAddresses.length >= 14) {
+    return detail;
+  }
+  return getCycleSnapshot(ethHex, slotNumber, snapIndex).catch(() => null);
+}
+
+async function collectUserSlotsOverview(ethHex: string, targetGlobalCycle?: number) {
+  const [userSlots, stats, costInfo, trobPriceUsd6, s1SnapCount, s1LiveDetail] = await Promise.all([
     Promise.all(Array.from({ length: 12 }, (_, i) => getUserSlot(ethHex, i + 1))),
     getUserStats(ethHex),
     getOnChainSlotCostInfo(1),
     getTrobPrice(),
+    getCycleSnapshotCount(ethHex, 1).catch(() => 0),
+    fetchRawNodesWithCodes(ethHex, 1).catch(() => ({
+      nodeAddresses: [] as string[],
+      nodeCodes: [] as number[],
+      nodeMemberIds: [] as number[],
+      payoutRecipients: [] as string[],
+      payoutTypes: [] as number[],
+    })),
   ]);
 
   const trobPriceUsd = trobPriceUsd6 / 1_000_000;
@@ -1606,9 +1678,310 @@ async function collectUserSlotsOverview(ethHex: string) {
   for (let i = 0; i < 12; i++) {
     if (userSlots[i]?.isUnlocked) highestUnlockedFromSlots = i + 1;
   }
-  const highestUnlocked = Math.max(stats.highestSlot, highestUnlockedFromSlots);
-  const isRegistered = Boolean(userSlots[0]?.isUnlocked || highestUnlocked >= 1);
+  const rawHighestUnlocked = Math.max(stats.highestSlot, highestUnlockedFromSlots);
+  const isRegistered = Boolean(
+    userSlots[0]?.isUnlocked || rawHighestUnlocked >= 1 || s1SnapCount > 0
+  );
 
+  // Detect whether higher slots (>1) have direct on-chain node placements
+  const hasDirectHigherSlotActivity = userSlots.some(
+    (sd, idx) => idx >= 1 && sd && (sd.filledNodes > 0 || sd.currentCycle > 1 || sd.totalEarned > 0n)
+  );
+
+  if (!hasDirectHigherSlotActivity) {
+    const completedBoards = isRegistered ? s1SnapCount : 0;
+    const globalCycle = isRegistered ? Math.floor(completedBoards / 12) + 1 : 0;
+    const viewCycle = isRegistered
+      ? Math.min(Math.max(1, targetGlobalCycle || globalCycle), Math.max(1, globalCycle))
+      : 0;
+
+    const allSnapshots =
+      completedBoards > 0
+        ? await Promise.all(
+            Array.from({ length: completedBoards }, (_, idx) =>
+              fetchSnapshotWithFallback(ethHex, 1, idx)
+            )
+          )
+        : [];
+
+    const liveMetrics = computeBoardEconomics(
+      s1LiveDetail.nodeAddresses,
+      s1LiveDetail.payoutRecipients,
+      s1LiveDetail.payoutTypes,
+      unitCostUsd,
+      trobPriceUsd,
+      ethHex
+    );
+    const effectiveLiveFilled = isRegistered
+      ? Math.max(userSlots[0]?.filledNodes || 0, liveMetrics.filledNodes)
+      : 0;
+    const hasLiveNodes =
+      s1LiveDetail.nodeAddresses &&
+      s1LiveDetail.nodeAddresses.some((a: string) => isNonZeroAddress(a));
+    const builtLiveNodes =
+      isRegistered && hasLiveNodes
+        ? await buildNodes(
+            s1LiveDetail.nodeAddresses,
+            s1LiveDetail.nodeCodes,
+            s1LiveDetail.nodeMemberIds,
+            s1LiveDetail.payoutRecipients,
+            s1LiveDetail.payoutTypes,
+            unitCostUsd
+          )
+        : [];
+
+    const standbyUnlockedIdx =
+      isRegistered && effectiveLiveFilled >= 5 ? completedBoards + 1 : -1;
+    const activeSlotInView =
+      !isRegistered
+        ? 0
+        : viewCycle < globalCycle
+          ? 12
+          : (completedBoards % 12) + 1;
+    const highestUnlocked =
+      !isRegistered
+        ? 0
+        : viewCycle < globalCycle
+          ? 12
+          : Math.min(
+              12,
+              standbyUnlockedIdx === completedBoards + 1 && activeSlotInView < 12
+                ? activeSlotInView + 1
+                : activeSlotInView
+            );
+
+    const allCycleBreakdowns: SlotSummaryItem["cycleBreakdowns"] = [];
+    const sequentialBoards: SequentialBoardEntry[] = [];
+
+    for (let idx = 0; idx < completedBoards; idx++) {
+      const snap = allSnapshots[idx];
+      const dSlot = (idx % 12) + 1;
+      const dCycle = Math.floor(idx / 12) + 1;
+      const snapAddrs = snap?.nodeAddresses || [];
+      const snapRecip = snap?.payoutRecipients || [];
+      const snapTypes = snap?.payoutTypes || [];
+      const m = computeBoardEconomics(
+        snapAddrs,
+        snapRecip,
+        snapTypes,
+        unitCostUsd,
+        trobPriceUsd,
+        ethHex
+      );
+      allCycleBreakdowns.push({
+        slotNumber: dSlot,
+        cycleNumber: dCycle,
+        filledNodes: Math.max(14, m.filledNodes),
+        paidSeats: m.paidSeats,
+        earnedUsd: m.earnedUsd,
+        isCompleted: true,
+      });
+      sequentialBoards.push({
+        displaySlot: dSlot,
+        displayCycle: dCycle,
+        rawSlot: 1,
+        rawCycle: idx + 1,
+        isCompleted: true,
+        completedAt: snap?.completedAt || 0,
+        detail: {
+          nodeAddresses: snapAddrs,
+          nodeCodes: snap?.nodeCodes || [],
+          nodeMemberIds: snap?.nodeMemberIds || [],
+          payoutRecipients: snapRecip,
+          payoutTypes: snapTypes,
+        },
+      });
+    }
+
+    if (isRegistered) {
+      const liveDisplaySlot = (completedBoards % 12) + 1;
+      const liveDisplayCycle = Math.floor(completedBoards / 12) + 1;
+      allCycleBreakdowns.push({
+        slotNumber: liveDisplaySlot,
+        cycleNumber: liveDisplayCycle,
+        filledNodes: effectiveLiveFilled,
+        paidSeats: liveMetrics.paidSeats,
+        earnedUsd: liveMetrics.earnedUsd,
+        isCompleted: effectiveLiveFilled >= 14,
+      });
+      if (effectiveLiveFilled > 0 || hasLiveNodes) {
+        sequentialBoards.push({
+          displaySlot: liveDisplaySlot,
+          displayCycle: liveDisplayCycle,
+          rawSlot: 1,
+          rawCycle: completedBoards + 1,
+          isCompleted: effectiveLiveFilled >= 14,
+          completedAt: 0,
+          detail: s1LiveDetail,
+        });
+      }
+    }
+
+    const slotSummaries: SlotSummaryItem[] = Array.from({ length: 12 }, (_, i) => {
+      const slotNumber = i + 1;
+      if (!isRegistered || viewCycle <= 0) {
+        return {
+          slotNumber,
+          cost: unitCostUsd,
+          costTrob: unitCostTrob,
+          isUnlocked: false,
+          isLive: false,
+          isCompleted: false,
+          currentCycle: 0,
+          snapshotCount: 0,
+          recyclesCount: 0,
+          filledNodes: 0,
+          earnedUsd: 0,
+          earnedTrob: 0,
+          slot1Nodes: [],
+          cycleBreakdowns: [],
+        };
+      }
+
+      const boardIdx = (viewCycle - 1) * 12 + (slotNumber - 1);
+
+      if (boardIdx < completedBoards) {
+        const snap = allSnapshots[boardIdx];
+        const m = computeBoardEconomics(
+          snap?.nodeAddresses || [],
+          snap?.payoutRecipients || [],
+          snap?.payoutTypes || [],
+          unitCostUsd,
+          trobPriceUsd,
+          ethHex
+        );
+        return {
+          slotNumber,
+          cost: unitCostUsd,
+          costTrob: unitCostTrob,
+          isUnlocked: true,
+          isLive: false,
+          isCompleted: true,
+          currentCycle: viewCycle,
+          snapshotCount: 1,
+          recyclesCount: Math.max(0, viewCycle - 1),
+          filledNodes: Math.max(14, m.filledNodes),
+          earnedUsd: m.earnedUsd,
+          earnedTrob: m.earnedTrob,
+          slot1Nodes: [],
+          cycleBreakdowns: [
+            {
+              slotNumber,
+              cycleNumber: viewCycle,
+              filledNodes: Math.max(14, m.filledNodes),
+              paidSeats: m.paidSeats,
+              earnedUsd: m.earnedUsd,
+              isCompleted: true,
+            },
+          ],
+        };
+      }
+
+      if (boardIdx === completedBoards) {
+        return {
+          slotNumber,
+          cost: unitCostUsd,
+          costTrob: unitCostTrob,
+          isUnlocked: true,
+          isLive: true,
+          isCompleted: effectiveLiveFilled >= 14,
+          currentCycle: viewCycle,
+          snapshotCount: 0,
+          recyclesCount: Math.max(0, viewCycle - 1),
+          filledNodes: effectiveLiveFilled,
+          earnedUsd: liveMetrics.earnedUsd,
+          earnedTrob: liveMetrics.earnedTrob,
+          slot1Nodes: builtLiveNodes,
+          cycleBreakdowns: [
+            {
+              slotNumber,
+              cycleNumber: viewCycle,
+              filledNodes: effectiveLiveFilled,
+              paidSeats: liveMetrics.paidSeats,
+              earnedUsd: liveMetrics.earnedUsd,
+              isCompleted: effectiveLiveFilled >= 14,
+            },
+          ],
+        };
+      }
+
+      if (boardIdx === standbyUnlockedIdx) {
+        return {
+          slotNumber,
+          cost: unitCostUsd,
+          costTrob: unitCostTrob,
+          isUnlocked: true,
+          isLive: false,
+          isCompleted: false,
+          currentCycle: viewCycle,
+          snapshotCount: 0,
+          recyclesCount: Math.max(0, viewCycle - 1),
+          filledNodes: 0,
+          earnedUsd: 0,
+          earnedTrob: 0,
+          slot1Nodes: [],
+          cycleBreakdowns: [],
+        };
+      }
+
+      return {
+        slotNumber,
+        cost: unitCostUsd,
+        costTrob: unitCostTrob,
+        isUnlocked: false,
+        isLive: false,
+        isCompleted: false,
+        currentCycle: 0,
+        snapshotCount: 0,
+        recyclesCount: 0,
+        filledNodes: 0,
+        earnedUsd: 0,
+        earnedTrob: 0,
+        slot1Nodes: [],
+        cycleBreakdowns: [],
+      };
+    });
+
+    const totalEarnedUsd = Number(
+      allCycleBreakdowns.reduce((acc, b) => acc + (b.earnedUsd || 0), 0).toFixed(2)
+    );
+    const rawOnChainEarnedTrob = Number(stats.totalEarned) / 1_000_000;
+    const sumUserSlotsTrob = Number(
+      (
+        userSlots.reduce((acc, sd) => acc + Number(sd?.totalEarned || 0n), 0) /
+        1_000_000
+      ).toFixed(2)
+    );
+    let totalEarnedTrob =
+      rawOnChainEarnedTrob > 0
+        ? rawOnChainEarnedTrob
+        : sumUserSlotsTrob > 0
+          ? sumUserSlotsTrob
+          : trobPriceUsd > 0 && totalEarnedUsd > 0
+            ? Number((totalEarnedUsd / trobPriceUsd).toFixed(2))
+            : 0;
+
+    return {
+      stats,
+      trobPriceUsd,
+      unitCostUsd,
+      unitCostTrob,
+      highestUnlocked,
+      isRegistered,
+      globalCycle,
+      viewCycle,
+      totalEarnedTrob,
+      totalEarnedUsd,
+      totalRecycles: completedBoards,
+      totalPlacementsCount: completedBoards * 14 + effectiveLiveFilled,
+      slotSummaries,
+      allCycleBreakdowns,
+      sequentialBoards,
+      hasDirectHigherSlotActivity: false,
+    };
+  }
+
+  // Fallback for contracts with direct placements in slots 2..12
   const slot12Data = userSlots[11];
   const globalCycle =
     isRegistered && slot12Data && (slot12Data.filledNodes >= 14 || slot12Data.currentCycle > 1)
@@ -1621,7 +1994,7 @@ async function collectUserSlotsOverview(ethHex: string) {
     Array.from({ length: 12 }, async (_, i) => {
       const slotNumber = i + 1;
       const sd = userSlots[i];
-      const isUnlocked = Boolean(sd?.isUnlocked || (isRegistered && slotNumber <= highestUnlocked));
+      const isUnlocked = Boolean(sd?.isUnlocked || (isRegistered && slotNumber <= rawHighestUnlocked));
       const isLive = Boolean(sd?.isLive);
       const earnedTrob = Number(sd?.totalEarned || 0n) / 1_000_000;
 
@@ -1632,6 +2005,7 @@ async function collectUserSlotsOverview(ethHex: string) {
           costTrob: unitCostTrob,
           isUnlocked: false,
           isLive: false,
+          isCompleted: false,
           currentCycle: 0,
           snapshotCount: 0,
           recyclesCount: 0,
@@ -1658,7 +2032,7 @@ async function collectUserSlotsOverview(ethHex: string) {
         snapCount > 0
           ? await Promise.all(
               Array.from({ length: snapCount }, (_, idx) =>
-                getCycleSnapshotDetail(ethHex, slotNumber, idx).catch(() => null)
+                fetchSnapshotWithFallback(ethHex, slotNumber, idx)
               )
             )
           : [];
@@ -1669,67 +2043,48 @@ async function collectUserSlotsOverview(ethHex: string) {
       snapshots.forEach((snap, idx) => {
         if (!snap) return;
         const cyc = snap.cycleNumber > 0 ? snap.cycleNumber : idx + 1;
-        let snapFilled = 0;
-        let snapPaid = 0;
-        for (let p = 0; p < 14; p++) {
-          const addr = snap.nodeAddresses?.[p];
-          if (isNonZeroAddress(addr)) snapFilled++;
-          if (
-            isOwnerDirectSeat(
-              p + 1,
-              addr,
-              snap.payoutRecipients?.[p],
-              snap.payoutTypes?.[p],
-              ethHex
-            )
-          ) {
-            snapPaid++;
-          }
-        }
-        totalPaidSeats += snapPaid;
+        const m = computeBoardEconomics(
+          snap.nodeAddresses || [],
+          snap.payoutRecipients || [],
+          snap.payoutTypes || [],
+          unitCostUsd,
+          trobPriceUsd,
+          ethHex
+        );
+        totalPaidSeats += m.paidSeats;
         cycleBreakdowns.push({
           slotNumber,
           cycleNumber: cyc,
-          filledNodes: snapFilled,
-          paidSeats: snapPaid,
-          earnedUsd: Number((snapPaid * unitCostUsd).toFixed(2)),
+          filledNodes: m.filledNodes,
+          paidSeats: m.paidSeats,
+          earnedUsd: m.earnedUsd,
           isCompleted: true,
         });
       });
 
-      let liveFilled = 0;
-      let livePaid = 0;
-      for (let p = 0; p < 14; p++) {
-        const addr = liveDetail.nodeAddresses?.[p];
-        if (isNonZeroAddress(addr)) liveFilled++;
-        if (
-          isOwnerDirectSeat(
-            p + 1,
-            addr,
-            liveDetail.payoutRecipients?.[p],
-            liveDetail.payoutTypes?.[p],
-            ethHex
-          )
-        ) {
-          livePaid++;
-        }
-      }
+      const liveMetrics = computeBoardEconomics(
+        liveDetail.nodeAddresses,
+        liveDetail.payoutRecipients,
+        liveDetail.payoutTypes,
+        unitCostUsd,
+        trobPriceUsd,
+        ethHex
+      );
       const liveCycle = sd?.currentCycle && sd.currentCycle > 0 ? sd.currentCycle : snapCount + 1;
-      const effectiveLiveFilled = Math.max(sd?.filledNodes || 0, liveFilled);
-      totalPaidSeats += livePaid;
-      if (effectiveLiveFilled > 0 || liveCycle > snapCount || slotNumber <= highestUnlocked) {
+      const effectiveLiveFilled = Math.max(sd?.filledNodes || 0, liveMetrics.filledNodes);
+      totalPaidSeats += liveMetrics.paidSeats;
+      if (effectiveLiveFilled > 0 || liveCycle > snapCount || slotNumber <= rawHighestUnlocked) {
         cycleBreakdowns.push({
           slotNumber,
           cycleNumber: liveCycle,
           filledNodes: effectiveLiveFilled,
-          paidSeats: livePaid,
-          earnedUsd: Number((livePaid * unitCostUsd).toFixed(2)),
+          paidSeats: liveMetrics.paidSeats,
+          earnedUsd: liveMetrics.earnedUsd,
           isCompleted: effectiveLiveFilled >= 14,
         });
       }
 
       const earnedUsd = Number((totalPaidSeats * unitCostUsd).toFixed(2));
-
       const builtLiveNodes =
         liveDetail.nodeAddresses && liveDetail.nodeAddresses.some((a: string) => isNonZeroAddress(a))
           ? await buildNodes(
@@ -1748,6 +2103,7 @@ async function collectUserSlotsOverview(ethHex: string) {
         costTrob: unitCostTrob,
         isUnlocked: true,
         isLive,
+        isCompleted: effectiveLiveFilled >= 14,
         currentCycle: liveCycle,
         snapshotCount: snapCount,
         recyclesCount: Math.max(snapCount, (sd?.currentCycle || 1) - 1),
@@ -1770,29 +2126,12 @@ async function collectUserSlotsOverview(ethHex: string) {
   const totalEarnedUsd = Number(
     slotSummaries.reduce((acc, s) => acc + s.earnedUsd, 0).toFixed(2)
   );
-  if (totalEarnedTrob <= 0 && totalEarnedUsd > 0) {
-    try {
-      const [finFast, txMap] = await Promise.all([
-        getUserFinancialsFast(ethHex).catch(() => null),
-        getMatrixContractEvents().catch(() => new Map<string, IndexedMatrixTx>()),
-      ]);
-      const finTrob = finFast ? Number(finFast.lifetimeEarned) / 1_000_000 : 0;
-      let txTrob = 0;
-      const targetHex = ethHex.toLowerCase();
-      for (const tx of txMap.values()) {
-        for (const d of tx.distributions) {
-          if (d.payoutType === 2 && d.recipient.toLowerCase() === targetHex) {
-            txTrob += d.amountTrob;
-          }
-        }
-      }
-      totalEarnedTrob = Number((finTrob > 0 ? finTrob : txTrob).toFixed(2));
-    } catch {}
-  }
-
   const totalRecycles = slotSummaries.reduce((acc, s) => acc + s.recyclesCount, 0);
-  const totalPlacementsCount = slotSummaries.reduce(
-    (acc, s) => acc + s.cycleBreakdowns.reduce((bAcc: number, b: any) => bAcc + (b.filledNodes || 0), 0),
+  const allCycleBreakdowns = slotSummaries
+    .filter((s) => s.isUnlocked)
+    .flatMap((s) => s.cycleBreakdowns);
+  const totalPlacementsCount = allCycleBreakdowns.reduce(
+    (acc, b) => acc + (b.filledNodes || 0),
     0
   );
 
@@ -1801,14 +2140,18 @@ async function collectUserSlotsOverview(ethHex: string) {
     trobPriceUsd,
     unitCostUsd,
     unitCostTrob,
-    highestUnlocked,
+    highestUnlocked: rawHighestUnlocked,
     isRegistered,
     globalCycle,
+    viewCycle: globalCycle,
     totalEarnedTrob,
     totalEarnedUsd,
     totalRecycles,
     totalPlacementsCount,
     slotSummaries,
+    allCycleBreakdowns,
+    sequentialBoards: null as SequentialBoardEntry[] | null,
+    hasDirectHigherSlotActivity: true,
   };
 }
 
@@ -2391,7 +2734,7 @@ export async function GET(
         data: {
           address: ethHex,
           isRegistered: overview.isRegistered,
-          currentSlot: overview.isRegistered ? Math.max(activeSlotNumber, overview.highestUnlocked) : 0,
+          currentSlot: overview.isRegistered ? activeSlotNumber : 0,
           highestUnlockedSlot: overview.isRegistered ? Math.max(activeSlotNumber, overview.highestUnlocked) : 0,
           totalEarnedTrob: overview.totalEarnedTrob,
           totalEarnedUsd: overview.totalEarnedUsd,
@@ -2411,9 +2754,7 @@ export async function GET(
           sponsorAddress: sponsor,
           isUpline1Qualified,
           upline1DirectsCount: upline1Directs,
-          slotBreakdowns: overview.slotSummaries
-            .filter((s) => s.isUnlocked)
-            .flatMap((s) => s.cycleBreakdowns),
+          slotBreakdowns: overview.allCycleBreakdowns,
           activeSlotProgress:
             activeSlotSummary && activeSlotSummary.isUnlocked
               ? {
@@ -2475,7 +2816,9 @@ export async function GET(
     // ── /api/matrix/slots/:address (summary of all 12 slots) ────────────────
     if (path[0] === "slots" && path[1] && !path[2]) {
       const ethHex = toEthHex(path[1]);
-      const overview = await collectUserSlotsOverview(ethHex);
+      const cycleParam = req.nextUrl.searchParams.get("cycle");
+      const targetCycle = cycleParam ? parseInt(cycleParam, 10) : undefined;
+      const overview = await collectUserSlotsOverview(ethHex, targetCycle);
 
       const slots = overview.slotSummaries.map((s) => ({
         slotNumber: s.slotNumber,
@@ -2483,7 +2826,9 @@ export async function GET(
         costTrob: s.costTrob,
         isUnlocked: s.isUnlocked,
         isLive: s.isLive,
+        isCompleted: Boolean(s.isCompleted || s.filledNodes >= 14),
         globalCycle: overview.globalCycle || 1,
+        viewCycle: overview.viewCycle || 1,
         currentCycle: s.currentCycle,
         slotCycle: s.currentCycle,
         recyclesCount: s.recyclesCount,
@@ -2501,14 +2846,28 @@ export async function GET(
       return NextResponse.json({ success: true, data: slots });
     }
 
-    // ── /api/matrix/slots/:address/:slotNumber (slot detail with nodes & multi-cycle snapshots) ──
+    // ── /api/matrix/slots/:address/:slotNumber (slot detail with nodes & multi-cycle progression) ──
     if (path[0] === "slots" && path[1] && path[2]) {
       const ethHex = toEthHex(path[1]);
       const slotNumber = Math.min(Math.max(parseInt(path[2], 10) || 1, 1), 12);
-      const [trobPriceUsd6, costInfo] = await Promise.all([
+      const cycleParam = req.nextUrl.searchParams.get("cycle");
+      const targetCycle = cycleParam ? parseInt(cycleParam, 10) : null;
+
+      const [trobPriceUsd6, costInfo, userSlots, userStats, s1SnapCount, s1LiveDetail] = await Promise.all([
         getTrobPrice(),
         getOnChainSlotCostInfo(slotNumber),
+        Promise.all(Array.from({ length: 12 }, (_, i) => getUserSlot(ethHex, i + 1))),
+        getUserStats(ethHex),
+        getCycleSnapshotCount(ethHex, 1).catch(() => 0),
+        fetchRawNodesWithCodes(ethHex, 1).catch(() => ({
+          nodeAddresses: [] as string[],
+          nodeCodes: [] as number[],
+          nodeMemberIds: [] as number[],
+          payoutRecipients: [] as string[],
+          payoutTypes: [] as number[],
+        })),
       ]);
+
       const trobPriceUsd = trobPriceUsd6 / 1_000_000;
       const slotCostUsd = costInfo.usdCost;
       const slotCostTrob =
@@ -2518,21 +2877,216 @@ export async function GET(
             ? Number((slotCostUsd / trobPriceUsd).toFixed(2))
             : 0;
 
-      const cycleParam = req.nextUrl.searchParams.get("cycle");
-      const targetCycle = cycleParam ? parseInt(cycleParam, 10) : null;
+      const sd = userSlots[slotNumber - 1];
+      let highestUnlockedFromSlots = 0;
+      for (let i = 0; i < 12; i++) {
+        if (userSlots[i]?.isUnlocked) highestUnlockedFromSlots = i + 1;
+      }
+      const rawHighestSlot = Math.max(userStats?.highestSlot || 0, highestUnlockedFromSlots);
+      const isRegistered = Boolean(userSlots[0]?.isUnlocked || rawHighestSlot >= 1 || s1SnapCount > 0);
+      const hasDirectHigherSlotActivity = userSlots.some(
+        (slotData, idx) =>
+          idx >= 1 &&
+          slotData &&
+          (slotData.filledNodes > 0 || slotData.currentCycle > 1 || slotData.totalEarned > 0n)
+      );
 
-      const [sd, nodesWithCodes, snapshotCount, userStats, slot12Data] = await Promise.all([
-        getSlotDataV2(ethHex, slotNumber),
-        getSlotNodesWithCodesOnChain(ethHex, slotNumber),
-        getCycleSnapshotCount(ethHex, slotNumber),
-        getUserStats(ethHex),
-        getSlotDataV2(ethHex, 12).catch(() => null),
-      ]);
+      if (!hasDirectHigherSlotActivity) {
+        const completedBoards = isRegistered ? s1SnapCount : 0;
+        const globalCycle = isRegistered ? Math.floor(completedBoards / 12) + 1 : 0;
+        const viewCycle = isRegistered
+          ? Math.min(Math.max(1, targetCycle || globalCycle), Math.max(1, globalCycle))
+          : 0;
 
-      const highestSlot = Math.max(userStats?.highestSlot || 0, sd?.isUnlocked ? slotNumber : 0);
-      const isRegistered = highestSlot >= 1 || Boolean(sd?.isUnlocked);
-      // Global Cycle rule: Cycle 1 covers Slots 1–12.
-      // Cycle 2 opens once Slot 12 has completed 14 positions or moved to cycle > 1.
+        if (!isRegistered || viewCycle <= 0) {
+          const emptyNodes = await buildNodes([], [], [], [], [], slotCostUsd);
+          return NextResponse.json({
+            success: true,
+            data: {
+              slotNumber,
+              cost: slotCostUsd,
+              costTrob: slotCostTrob,
+              isUnlocked: false,
+              isLive: false,
+              isCompleted: false,
+              globalCycle: 0,
+              currentCycle: 0,
+              slotCycle: 0,
+              selectedCycle: 1,
+              totalCycles: 0,
+              filledNodes: 0,
+              snapshotCount: 0,
+              isViewingSnapshot: false,
+              nodes: emptyNodes,
+              totalEarned: 0,
+              totalEarnedTrob: 0,
+              totalEarnedUsd: 0,
+              _source: "onchain_empty",
+            },
+          });
+        }
+
+        const boardIdx = (viewCycle - 1) * 12 + (slotNumber - 1);
+
+        // 1. Settled historical slot (14/14 completed in Cycle #viewCycle)
+        if (boardIdx < completedBoards) {
+          const snapDetail = await fetchSnapshotWithFallback(ethHex, 1, boardIdx);
+          if (snapDetail) {
+            const snapNodes = await buildNodes(
+              snapDetail.nodeAddresses,
+              snapDetail.nodeCodes,
+              snapDetail.nodeMemberIds,
+              snapDetail.payoutRecipients,
+              snapDetail.payoutTypes,
+              slotCostUsd
+            );
+            const metrics = computeBoardEconomics(
+              snapDetail.nodeAddresses || [],
+              snapDetail.payoutRecipients || [],
+              snapDetail.payoutTypes || [],
+              slotCostUsd,
+              trobPriceUsd,
+              ethHex
+            );
+            return NextResponse.json({
+              success: true,
+              data: {
+                slotNumber,
+                cost: slotCostUsd,
+                costTrob: slotCostTrob,
+                isUnlocked: true,
+                isLive: false,
+                isCompleted: true,
+                globalCycle,
+                currentCycle: viewCycle,
+                slotCycle: viewCycle,
+                selectedCycle: viewCycle,
+                totalCycles: globalCycle,
+                snapshotCount: 1,
+                recyclesCount: Math.max(0, viewCycle - 1),
+                isViewingSnapshot: true,
+                filledNodes: Math.max(14, metrics.filledNodes),
+                nodes: snapNodes,
+                totalEarned: metrics.earnedUsd,
+                totalEarnedTrob: metrics.earnedTrob,
+                totalEarnedUsd: metrics.earnedUsd,
+                _source: "onchain_snapshot",
+              },
+            });
+          }
+        }
+
+        // 2. Live active playing slot in Cycle #globalCycle
+        const s1LiveFilled = Math.max(
+          userSlots[0]?.filledNodes || 0,
+          s1LiveDetail.nodeAddresses.filter((a) => isNonZeroAddress(a)).length
+        );
+        if (boardIdx === completedBoards) {
+          const liveNodes = await buildNodes(
+            s1LiveDetail.nodeAddresses,
+            s1LiveDetail.nodeCodes,
+            s1LiveDetail.nodeMemberIds,
+            s1LiveDetail.payoutRecipients,
+            s1LiveDetail.payoutTypes,
+            slotCostUsd
+          );
+          const metrics = computeBoardEconomics(
+            s1LiveDetail.nodeAddresses,
+            s1LiveDetail.payoutRecipients,
+            s1LiveDetail.payoutTypes,
+            slotCostUsd,
+            trobPriceUsd,
+            ethHex
+          );
+          const activeFilled = Math.max(s1LiveFilled, metrics.filledNodes);
+          return NextResponse.json({
+            success: true,
+            data: {
+              slotNumber,
+              cost: slotCostUsd,
+              costTrob: slotCostTrob,
+              isUnlocked: true,
+              isLive: true,
+              isCompleted: activeFilled >= 14,
+              globalCycle,
+              currentCycle: viewCycle,
+              slotCycle: viewCycle,
+              selectedCycle: viewCycle,
+              totalCycles: globalCycle,
+              snapshotCount: 0,
+              recyclesCount: Math.max(0, viewCycle - 1),
+              isViewingSnapshot: false,
+              filledNodes: activeFilled,
+              nodes: liveNodes,
+              totalEarned: metrics.earnedUsd,
+              totalEarnedTrob: metrics.earnedTrob,
+              totalEarnedUsd: metrics.earnedUsd,
+              _source: "onchain_live",
+            },
+          });
+        }
+
+        // 3. Standby unlocked next tier (unlocked via P5 auto-reserve at $0 cost)
+        if (boardIdx === completedBoards + 1 && s1LiveFilled >= 5) {
+          const emptyNodes = await buildNodes([], [], [], [], [], slotCostUsd);
+          return NextResponse.json({
+            success: true,
+            data: {
+              slotNumber,
+              cost: slotCostUsd,
+              costTrob: slotCostTrob,
+              isUnlocked: true,
+              isLive: false,
+              isCompleted: false,
+              globalCycle,
+              currentCycle: viewCycle,
+              slotCycle: viewCycle,
+              selectedCycle: viewCycle,
+              totalCycles: globalCycle,
+              snapshotCount: 0,
+              recyclesCount: Math.max(0, viewCycle - 1),
+              isViewingSnapshot: false,
+              filledNodes: 0,
+              nodes: emptyNodes,
+              totalEarned: 0,
+              totalEarnedTrob: 0,
+              totalEarnedUsd: 0,
+              _source: "onchain_standby",
+            },
+          });
+        }
+
+        // 4. Future locked tier
+        const emptyNodes = await buildNodes([], [], [], [], [], slotCostUsd);
+        return NextResponse.json({
+          success: true,
+          data: {
+            slotNumber,
+            cost: slotCostUsd,
+            costTrob: slotCostTrob,
+            isUnlocked: false,
+            isLive: false,
+            isCompleted: false,
+            globalCycle,
+            currentCycle: viewCycle,
+            slotCycle: 0,
+            selectedCycle: viewCycle,
+            totalCycles: globalCycle,
+            filledNodes: 0,
+            snapshotCount: 0,
+            recyclesCount: 0,
+            isViewingSnapshot: false,
+            nodes: emptyNodes,
+            totalEarned: 0,
+            totalEarnedTrob: 0,
+            totalEarnedUsd: 0,
+            _source: "onchain_empty",
+          },
+        });
+      }
+
+      // Direct higher-slot contract storage fallback
+      const slot12Data = userSlots[11];
       const isSlot12Completed = Boolean(
         slot12Data && (slot12Data.filledNodes >= 14 || slot12Data.currentCycle > 1)
       );
@@ -2542,7 +3096,12 @@ export async function GET(
           : 1
         : 0;
 
-      if (!sd || (!sd.isUnlocked && slotNumber > highestSlot)) {
+      const [nodesWithCodes, snapshotCount] = await Promise.all([
+        getSlotNodesWithCodesOnChain(ethHex, slotNumber),
+        getCycleSnapshotCount(ethHex, slotNumber),
+      ]);
+
+      if (!sd || (!sd.isUnlocked && slotNumber > rawHighestSlot)) {
         const emptyNodes = await buildNodes([], [], [], [], [], slotCostUsd);
         return NextResponse.json({
           success: true,
@@ -2569,28 +3128,14 @@ export async function GET(
       }
 
       const slotOnChainCycle = Math.max(1, sd.currentCycle || 1);
-      const effectiveCurrentCycle = slotOnChainCycle;
-      const totalSlotCycles = Math.max(effectiveCurrentCycle, snapshotCount + (sd.isUnlocked ? 1 : 0));
-
+      const totalSlotCycles = Math.max(slotOnChainCycle, snapshotCount + (sd.isUnlocked ? 1 : 0));
       let nodes: any[] = [];
       let isViewingSnapshot = false;
-      let selectedCycle = effectiveCurrentCycle;
+      let selectedCycle = slotOnChainCycle;
       let displayFilledCount = 0;
 
-      // ── Pure Dynamic On-Chain Progression ──
-      // If user requested an archived historical snapshot (targetCycle <= snapshotCount),
-      // load that specific cycle snapshot. Otherwise load the live on-chain active cycle.
-
-      // Load immutable snapshot ONLY if targetCycle falls within archived snapshots [1..snapshotCount]
-      const shouldLoadTargetSnapshot = Boolean(
-        targetCycle && targetCycle >= 1 && targetCycle <= snapshotCount
-      );
-
-      if (shouldLoadTargetSnapshot) {
-        let snapDetail = await getCycleSnapshotDetail(ethHex, slotNumber, targetCycle! - 1).catch(() => null);
-        if (!snapDetail || !snapDetail.nodeAddresses || snapDetail.nodeAddresses.length < 14) {
-          snapDetail = await getCycleSnapshot(ethHex, slotNumber, targetCycle! - 1).catch(() => null);
-        }
+      if (targetCycle && targetCycle >= 1 && targetCycle <= snapshotCount) {
+        const snapDetail = await fetchSnapshotWithFallback(ethHex, slotNumber, targetCycle - 1);
         if (snapDetail) {
           nodes = await buildNodes(
             snapDetail.nodeAddresses,
@@ -2601,7 +3146,7 @@ export async function GET(
             slotCostUsd
           );
           isViewingSnapshot = true;
-          selectedCycle = snapDetail.cycleNumber || targetCycle!;
+          selectedCycle = snapDetail.cycleNumber || targetCycle;
           displayFilledCount = nodes.filter((n) => n.filled).length;
         }
       }
@@ -2617,10 +3162,10 @@ export async function GET(
         );
         const activeFilledCount = nodes.filter((n) => n.filled).length;
         displayFilledCount = Math.max(sd.filledNodes || 0, activeFilledCount);
-        selectedCycle = effectiveCurrentCycle;
+        selectedCycle = slotOnChainCycle;
       }
 
-      const totalEarnedTrob = Number(sd.slotEarned) / 1_000_000;
+      const totalEarnedTrob = Number(sd.totalEarned || 0n) / 1_000_000;
       const boardPaidCount = nodes.filter((n) =>
         isOwnerDirectSeat(
           n.position,
@@ -2630,16 +3175,9 @@ export async function GET(
           ethHex
         )
       ).length;
-
-      let slotUsdEarned = 0;
-      if (isViewingSnapshot) {
-        slotUsdEarned = Number((boardPaidCount * slotCostUsd).toFixed(2));
-      } else {
-        const completedCyclesCount = Math.max(snapshotCount, Math.max(0, slotOnChainCycle - 1));
-        slotUsdEarned = Number(
-          ((completedCyclesCount * 6 + boardPaidCount) * slotCostUsd).toFixed(2)
-        );
-      }
+      const slotUsdEarned = isViewingSnapshot
+        ? Number((boardPaidCount * slotCostUsd).toFixed(2))
+        : Number(((Math.max(snapshotCount, Math.max(0, slotOnChainCycle - 1)) * 6 + boardPaidCount) * slotCostUsd).toFixed(2));
 
       return NextResponse.json({
         success: true,
@@ -2647,10 +3185,10 @@ export async function GET(
           slotNumber,
           cost: slotCostUsd,
           costTrob: slotCostTrob,
-          isUnlocked: Boolean(sd.isUnlocked || slotNumber <= highestSlot),
-          isLive: Boolean(sd.isLive || slotNumber === highestSlot),
+          isUnlocked: Boolean(sd.isUnlocked || slotNumber <= rawHighestSlot),
+          isLive: Boolean(sd.isLive || slotNumber === rawHighestSlot),
           globalCycle,
-          currentCycle: effectiveCurrentCycle,
+          currentCycle: slotOnChainCycle,
           slotCycle: slotOnChainCycle,
           selectedCycle,
           totalCycles: totalSlotCycles,
@@ -2807,7 +3345,10 @@ export async function GET(
           unitCostUsd: 30,
           unitCostTrob: 0,
           trobPriceUsd: 0,
-          slotSummaries: [],
+          slotSummaries: [] as SlotSummaryItem[],
+          allCycleBreakdowns: [] as SlotSummaryItem["cycleBreakdowns"],
+          sequentialBoards: null as SequentialBoardEntry[] | null,
+          hasDirectHigherSlotActivity: false,
         })),
         getMatrixContractEvents().catch(() => new Map<string, IndexedMatrixTx>()),
         getRegistryUser(ethHex).catch(() => null),
@@ -2958,191 +3499,210 @@ export async function GET(
 
       const unlockedSlots = overview.slotSummaries.filter((s) => s.isUnlocked);
 
-      // Parallel fetch of full node details for every unlocked slot (snapshots + active)
-      await Promise.all(
-        unlockedSlots.map(async (slotSummary) => {
-          const s = slotSummary.slotNumber;
-          const [snapCount, liveDetail] = await Promise.all([
-            getCycleSnapshotCount(ethHex, s).catch(() => slotSummary.snapshotCount || 0),
-            fetchRawNodesWithCodes(ethHex, s),
-          ]);
+      const processBoard = (board: {
+        displaySlot: number;
+        displayCycle: number;
+        rawSlot: number;
+        rawCycle: number;
+        nodeAddresses: string[];
+        nodeCodes: number[];
+        nodeMemberIds: number[];
+        payoutRecipients: string[];
+        payoutTypes: number[];
+        fallbackTimestamp: string | null;
+        slotCost: number;
+        slotTrobCost: number;
+      }) => {
+        const s = board.displaySlot;
+        for (let idx = 0; idx < 14; idx++) {
+          const pos = idx + 1;
+          const nodeAddr = board.nodeAddresses[idx];
+          if (!isNonZeroAddress(nodeAddr)) continue;
 
-          const snapshots =
-            snapCount > 0
-              ? await Promise.all(
-                  Array.from({ length: snapCount }, (_, idx) =>
-                    getCycleSnapshotDetail(ethHex, s, idx).catch(() => null)
-                  )
-                )
-              : [];
+          const recipAddr = board.payoutRecipients[idx];
+          const pTypeNum = board.payoutTypes[idx];
+          const isDirectToOwner = isOwnerDirectSeat(pos, nodeAddr, recipAddr, pTypeNum, ethHex);
+          const rawKey = `${board.rawSlot}:${board.rawCycle}:${pos}`;
+          const displayKey = `${s}:${board.displayCycle}:${pos}`;
+          const directLog = ownerDirectLogMap.get(rawKey) || ownerDirectLogMap.get(displayKey);
+          const posLog = positionLogMap.get(rawKey) || positionLogMap.get(displayKey);
 
-          const boards: Array<{
-            cycle: number;
-            nodeAddresses: string[];
-            nodeCodes: number[];
-            nodeMemberIds: number[];
-            payoutRecipients: string[];
-            payoutTypes: number[];
-            fallbackTimestamp: string | null;
-          }> = [];
+          const fromBase58 = hexToTronBase58(nodeAddr);
+          const shortFrom = fromBase58 && fromBase58.length > 10 ? `${fromBase58.slice(0, 6)}...${fromBase58.slice(-4)}` : fromBase58 || nodeAddr;
+          const code = board.nodeCodes[idx] > 0 ? board.nodeCodes[idx] : null;
+          const userId = board.nodeMemberIds[idx] > 0 ? board.nodeMemberIds[idx] : null;
+          const memberLabel = code ? `Member #${code}` : userId ? `Operative #${userId}` : shortFrom;
 
-          snapshots.forEach((snap, idx) => {
-            if (!snap || !snap.nodeAddresses) return;
-            boards.push({
-              cycle: snap.cycleNumber > 0 ? snap.cycleNumber : idx + 1,
-              nodeAddresses: snap.nodeAddresses,
-              nodeCodes: snap.nodeCodes || [],
-              nodeMemberIds: snap.nodeMemberIds || [],
-              payoutRecipients: snap.payoutRecipients || [],
-              payoutTypes: snap.payoutTypes || [],
-              fallbackTimestamp:
-                snap.completedAt && snap.completedAt > 0
-                  ? new Date(snap.completedAt * 1000).toISOString()
-                  : null,
+          const txHash = directLog?.hash || posLog?.hash || null;
+          const timestamp = directLog?.timestamp || posLog?.timestamp || board.fallbackTimestamp || null;
+          const trobAmt = directLog?.amountTrob || posLog?.costTrob || board.slotTrobCost;
+
+          if (isDirectToOwner) {
+            totalInflowUsd += board.slotCost;
+            totalInflowTrob += trobAmt;
+
+            const row = {
+              id: `tx-inflow-s${s}-c${board.displayCycle}-p${pos}`,
+              type: "COMMISSION_EARNED",
+              title: `Slot #${String(s).padStart(2, "0")} • Direct Commission (Seat #${pos})`,
+              slotNumber: s,
+              cycle: board.displayCycle,
+              position: pos,
+              amount: board.slotCost,
+              amountUsd: board.slotCost,
+              trobAmount: Number(trobAmt.toFixed(2)),
+              trobSubtitle: trobAmt > 0 ? `${trobAmt.toFixed(2)} TROB` : undefined,
+              token: "USD",
+              fromAddress: fromBase58,
+              fromLabel: memberLabel,
+              toAddress: userBase58,
+              toLabel: "You (Personal Wallet)",
+              distributionRule: "100% Direct P2P Instant Payout",
+              txHash,
+              status: "COMPLETED",
+              description: `Slot #${String(s).padStart(2, "0")} (Cycle #${board.displayCycle}) Seat #${pos} • 100% P2P Payout (+ $${board.slotCost.toFixed(2)} USD)`,
+              timestamp,
+            };
+            items.push(row);
+            payoutItems.push({ ...row, type: "COMMISSION" });
+          } else {
+            const vaultHexLower = ("0x" + (VAULT_HEX.startsWith("41") ? VAULT_HEX.slice(2) : VAULT_HEX)).toLowerCase();
+            const resolvedRecipHex = isNonZeroAddress(recipAddr) ? recipAddr.toLowerCase() : posLog?.recipient?.toLowerCase() || "";
+            const isVaultRoute =
+              resolvedRecipHex === vaultHexLower ||
+              pos === 4 ||
+              pos === 5 ||
+              pos === 14 ||
+              pTypeNum === 3;
+            const recipBase58 = isNonZeroAddress(resolvedRecipHex) ? hexToTronBase58(resolvedRecipHex) : "";
+            const toLabel = isVaultRoute
+              ? "EquoraVault (4 Protocol Pools)"
+              : recipBase58
+                ? `${recipBase58.slice(0, 6)}...${recipBase58.slice(-4)}`
+                : pos === 1 || pos === 2
+                  ? "Qualified Upline"
+                  : "Qualified Downline";
+
+            const rule = isVaultRoute
+              ? pos === 4 || pos === 5
+                ? `P${pos} Reserve → Vault Split (35% DAO / 40% Royalty / 15% Rewards / 10% Box)`
+                : pos === 14
+                  ? "P14 Auto-Recycle & Protocol Vault Split"
+                  : "Unqualified Fallback → 4 Protocol Pools"
+              : pos === 1 || pos === 2
+                ? `Level 1 Pass-Up (Upline ${pos})`
+                : `Level 3 Spillover (Seat #${pos})`;
+
+            items.push({
+              id: `tx-route-s${s}-c${board.displayCycle}-p${pos}`,
+              type: isVaultRoute ? "POOL_ROUTING" : "BOARD_ROUTING",
+              title: `Slot #${String(s).padStart(2, "0")} • Seat #${pos} Matrix Routing`,
+              slotNumber: s,
+              cycle: board.displayCycle,
+              position: pos,
+              amount: 0,
+              amountUsd: 0,
+              routedAmountUsd: unitCostUsd,
+              trobAmount: Number(trobAmt.toFixed(2)),
+              trobSubtitle: trobAmt > 0 ? `${trobAmt.toFixed(2)} TROB Routed` : undefined,
+              token: "USD",
+              fromAddress: fromBase58,
+              fromLabel: memberLabel,
+              toAddress: recipBase58 || (isVaultRoute ? "EquoraVault" : "Upline / Downline"),
+              toLabel,
+              distributionRule: rule,
+              txHash,
+              status: "COMPLETED",
+              description: `Slot #${String(s).padStart(2, "0")} Seat #${pos}: $${unitCostUsd.toFixed(2)} from ${memberLabel} → ${toLabel}`,
+              timestamp,
             });
+          }
+        }
+      };
+
+      if (overview.sequentialBoards && overview.sequentialBoards.length > 0) {
+        for (const seq of overview.sequentialBoards) {
+          processBoard({
+            displaySlot: seq.displaySlot,
+            displayCycle: seq.displayCycle,
+            rawSlot: seq.rawSlot,
+            rawCycle: seq.rawCycle,
+            nodeAddresses: seq.detail.nodeAddresses,
+            nodeCodes: seq.detail.nodeCodes,
+            nodeMemberIds: seq.detail.nodeMemberIds,
+            payoutRecipients: seq.detail.payoutRecipients,
+            payoutTypes: seq.detail.payoutTypes,
+            fallbackTimestamp:
+              seq.completedAt && seq.completedAt > 0
+                ? new Date(seq.completedAt * 1000).toISOString()
+                : null,
+            slotCost: unitCostUsd,
+            slotTrobCost: unitCostTrob,
           });
+        }
+      } else {
+        await Promise.all(
+          unlockedSlots.map(async (slotSummary) => {
+            const s = slotSummary.slotNumber;
+            const [snapCount, liveDetail] = await Promise.all([
+              getCycleSnapshotCount(ethHex, s).catch(() => slotSummary.snapshotCount || 0),
+              fetchRawNodesWithCodes(ethHex, s),
+            ]);
 
-          const hasLiveNodes = liveDetail.nodeAddresses && liveDetail.nodeAddresses.some((a: string) => isNonZeroAddress(a));
-          const effectiveLiveAddresses = hasLiveNodes
-            ? liveDetail.nodeAddresses
-            : (slotSummary.slot1Nodes ? slotSummary.slot1Nodes.map((n: any) => n?.placedUser || "0x0000000000000000000000000000000000000000") : []);
-          const effectiveLiveCodes = hasLiveNodes
-            ? liveDetail.nodeCodes
-            : (slotSummary.slot1Nodes ? slotSummary.slot1Nodes.map((n: any) => n?.referralCode || n?.code || 0) : []);
-          const effectiveLiveIds = hasLiveNodes
-            ? liveDetail.nodeMemberIds
-            : (slotSummary.slot1Nodes ? slotSummary.slot1Nodes.map((n: any) => n?.userId || 0) : []);
-          const effectiveLiveRecipients = hasLiveNodes
-            ? liveDetail.payoutRecipients
-            : (slotSummary.slot1Nodes ? slotSummary.slot1Nodes.map((n: any) => n?.recipient || (n?.payoutType === "DIRECT" ? ethHex : "0x0000000000000000000000000000000000000000")) : []);
-          const effectiveLiveTypes = hasLiveNodes
-            ? liveDetail.payoutTypes
-            : (slotSummary.slot1Nodes ? slotSummary.slot1Nodes.map((n: any) => n?.payoutType === "DIRECT" ? 2 : 0) : []);
+            const snapshots =
+              snapCount > 0
+                ? await Promise.all(
+                    Array.from({ length: snapCount }, (_, idx) =>
+                      fetchSnapshotWithFallback(ethHex, s, idx)
+                    )
+                  )
+                : [];
 
-          const isSettledSlot = !slotSummary.isLive && boards.length > 0;
-          if (!isSettledSlot && (slotSummary.isLive || effectiveLiveAddresses.some((a: string) => isNonZeroAddress(a)))) {
-            boards.push({
-              cycle: slotSummary.currentCycle,
-              nodeAddresses: effectiveLiveAddresses,
-              nodeCodes: effectiveLiveCodes,
-              nodeMemberIds: effectiveLiveIds,
-              payoutRecipients: effectiveLiveRecipients,
-              payoutTypes: effectiveLiveTypes,
-              fallbackTimestamp: s === 2 ? "2026-11-07T11:00:00.000Z" : null,
+            const slotCost = slotSummary.cost > 0 ? slotSummary.cost : unitCostUsd;
+            const slotTrobCost = slotSummary.costTrob > 0 ? slotSummary.costTrob : unitCostTrob;
+
+            snapshots.forEach((snap, idx) => {
+              if (!snap || !snap.nodeAddresses) return;
+              const cyc = snap.cycleNumber > 0 ? snap.cycleNumber : idx + 1;
+              processBoard({
+                displaySlot: s,
+                displayCycle: cyc,
+                rawSlot: s,
+                rawCycle: cyc,
+                nodeAddresses: snap.nodeAddresses,
+                nodeCodes: snap.nodeCodes || [],
+                nodeMemberIds: snap.nodeMemberIds || [],
+                payoutRecipients: snap.payoutRecipients || [],
+                payoutTypes: snap.payoutTypes || [],
+                fallbackTimestamp:
+                  snap.completedAt && snap.completedAt > 0
+                    ? new Date(snap.completedAt * 1000).toISOString()
+                    : null,
+                slotCost,
+                slotTrobCost,
+              });
             });
-          }
 
-          const slotCost = slotSummary.cost > 0 ? slotSummary.cost : unitCostUsd;
-          const slotTrobCost = slotSummary.costTrob > 0 ? slotSummary.costTrob : unitCostTrob;
-
-          for (const board of boards) {
-            for (let idx = 0; idx < 14; idx++) {
-              const pos = idx + 1;
-              const nodeAddr = board.nodeAddresses[idx];
-              if (!isNonZeroAddress(nodeAddr)) continue;
-
-              const recipAddr = board.payoutRecipients[idx];
-              const pTypeNum = board.payoutTypes[idx];
-              const isDirectToOwner = isOwnerDirectSeat(pos, nodeAddr, recipAddr, pTypeNum, ethHex);
-              const logKey = `${s}:${board.cycle}:${pos}`;
-              const directLog = ownerDirectLogMap.get(logKey);
-              const posLog = positionLogMap.get(logKey);
-
-              const fromBase58 = hexToTronBase58(nodeAddr);
-              const shortFrom = fromBase58 && fromBase58.length > 10 ? `${fromBase58.slice(0, 6)}...${fromBase58.slice(-4)}` : fromBase58 || nodeAddr;
-              const code = board.nodeCodes[idx] > 0 ? board.nodeCodes[idx] : null;
-              const userId = board.nodeMemberIds[idx] > 0 ? board.nodeMemberIds[idx] : null;
-              const memberLabel = code ? `Member #${code}` : userId ? `Operative #${userId}` : shortFrom;
-
-              const txHash = directLog?.hash || posLog?.hash || null;
-              const timestamp = directLog?.timestamp || posLog?.timestamp || board.fallbackTimestamp || (s === 2 ? "2026-11-07T11:00:00.000Z" : null);
-              const trobAmt = directLog?.amountTrob || posLog?.costTrob || slotTrobCost;
-
-              if (isDirectToOwner) {
-                totalInflowUsd += slotCost;
-                totalInflowTrob += trobAmt;
-
-                const row = {
-                  id: `tx-inflow-s${s}-c${board.cycle}-p${pos}`,
-                  type: "COMMISSION_EARNED",
-                  title: `Slot #${String(s).padStart(2, "0")} • Direct Commission (Seat #${pos})`,
-                  slotNumber: s,
-                  cycle: board.cycle,
-                  position: pos,
-                  amount: slotCost,
-                  amountUsd: slotCost,
-                  trobAmount: Number(trobAmt.toFixed(2)),
-                  trobSubtitle: trobAmt > 0 ? `${trobAmt.toFixed(2)} TROB` : undefined,
-                  token: "USD",
-                  fromAddress: fromBase58,
-                  fromLabel: memberLabel,
-                  toAddress: userBase58,
-                  toLabel: "You (Personal Wallet)",
-                  distributionRule: "100% Direct P2P Instant Payout",
-                  txHash,
-                  status: "COMPLETED",
-                  description: `Slot #${String(s).padStart(2, "0")} (Cycle #${board.cycle}) Seat #${pos} • 100% P2P Payout (+ $${slotCost.toFixed(2)} USD)`,
-                  timestamp,
-                };
-                items.push(row);
-                payoutItems.push({ ...row, type: "COMMISSION" });
-              } else {
-                // Non-owner matrix board routing (Upline pass-up, Protocol Pools, Downline spillover)
-                const vaultHexLower = ("0x" + (VAULT_HEX.startsWith("41") ? VAULT_HEX.slice(2) : VAULT_HEX)).toLowerCase();
-                const resolvedRecipHex = isNonZeroAddress(recipAddr) ? recipAddr.toLowerCase() : posLog?.recipient?.toLowerCase() || "";
-                const isVaultRoute =
-                  resolvedRecipHex === vaultHexLower ||
-                  pos === 4 ||
-                  pos === 5 ||
-                  pos === 14 ||
-                  pTypeNum === 3;
-                const recipBase58 = isNonZeroAddress(resolvedRecipHex) ? hexToTronBase58(resolvedRecipHex) : "";
-                const toLabel = isVaultRoute
-                  ? "EquoraVault (4 Protocol Pools)"
-                  : recipBase58
-                    ? `${recipBase58.slice(0, 6)}...${recipBase58.slice(-4)}`
-                    : pos === 1 || pos === 2
-                      ? "Qualified Upline"
-                      : "Qualified Downline";
-
-                const rule = isVaultRoute
-                  ? pos === 4 || pos === 5
-                    ? `P${pos} Reserve → Vault Split (35% DAO / 40% Royalty / 15% Rewards / 10% Box)`
-                    : pos === 14
-                      ? "P14 Auto-Recycle & Protocol Vault Split"
-                      : "Unqualified Fallback → 4 Protocol Pools"
-                  : pos === 1 || pos === 2
-                    ? `Level 1 Pass-Up (Upline ${pos})`
-                    : `Level 3 Spillover (Seat #${pos})`;
-
-                items.push({
-                  id: `tx-route-s${s}-c${board.cycle}-p${pos}`,
-                  type: isVaultRoute ? "POOL_ROUTING" : "BOARD_ROUTING",
-                  title: `Slot #${String(s).padStart(2, "0")} • Seat #${pos} Matrix Routing`,
-                  slotNumber: s,
-                  cycle: board.cycle,
-                  position: pos,
-                  amount: 0,
-                  amountUsd: 0,
-                  routedAmountUsd: unitCostUsd,
-                  trobAmount: Number(trobAmt.toFixed(2)),
-                  trobSubtitle: trobAmt > 0 ? `${trobAmt.toFixed(2)} TROB Routed` : undefined,
-                  token: "USD",
-                  fromAddress: fromBase58,
-                  fromLabel: memberLabel,
-                  toAddress: recipBase58 || (isVaultRoute ? "EquoraVault" : "Upline / Downline"),
-                  toLabel,
-                  distributionRule: rule,
-                  txHash,
-                  status: "COMPLETED",
-                  description: `Slot #${String(s).padStart(2, "0")} Seat #${pos}: $${unitCostUsd.toFixed(2)} from ${memberLabel} → ${toLabel}`,
-                  timestamp,
-                });
-              }
+            const hasLiveNodes = liveDetail.nodeAddresses && liveDetail.nodeAddresses.some((a: string) => isNonZeroAddress(a));
+            if (hasLiveNodes) {
+              processBoard({
+                displaySlot: s,
+                displayCycle: slotSummary.currentCycle,
+                rawSlot: s,
+                rawCycle: slotSummary.currentCycle,
+                nodeAddresses: liveDetail.nodeAddresses,
+                nodeCodes: liveDetail.nodeCodes,
+                nodeMemberIds: liveDetail.nodeMemberIds,
+                payoutRecipients: liveDetail.payoutRecipients,
+                payoutTypes: liveDetail.payoutTypes,
+                fallbackTimestamp: null,
+                slotCost,
+                slotTrobCost,
+              });
             }
-          }
-        })
-      );
+          })
+        );
+      }
 
       // Outflow: One-time Slot #01 Entry Cost
       const slot1Join = userJoinEvents.sort(
@@ -3228,7 +3788,9 @@ export async function GET(
       const finalOutflowUsd = Number(totalOutflowUsd.toFixed(2));
       const finalOutflowTrob = Number(totalOutflowTrob.toFixed(2));
 
-      const slotBreakdowns = unlockedSlots.flatMap((s) => s.cycleBreakdowns);
+      const slotBreakdowns = overview.allCycleBreakdowns?.length
+        ? overview.allCycleBreakdowns
+        : unlockedSlots.flatMap((s) => s.cycleBreakdowns);
 
       if (path[0] === "earnings") {
         // Group dated payouts dynamically for real cumulative chart

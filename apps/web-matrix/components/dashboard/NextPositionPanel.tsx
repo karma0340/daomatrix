@@ -62,7 +62,9 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
     : (isUserRegistered && activeSlotNumber <= effectiveHighestUnlocked);
 
   const isSlotLive = Boolean(isSlotUnlocked);
-  const isSlotStandby = false;
+  const isSlotStandby = Boolean(
+    isSlotUnlocked && details && !details.isViewingSnapshot && !(details as any)?.isCompleted && details.isLive === false
+  );
 
   const currentCycle = isSlotUnlocked ? (details?.currentCycle ?? (storeSelectedCycle || 1)) : 0;
   const snapshotCount = isSlotUnlocked ? (details?.snapshotCount ?? 0) : 0;
@@ -110,10 +112,30 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
     0
   );
 
-  // Build simple per-slot / round payout breakdown strictly matching requested user format
+  // Build per-slot / cycle payout breakdown dynamically from on-chain data
   const earnedBreakdownRows = React.useMemo(() => {
     if (!isUserRegistered || totalEarnedUsd <= 0) return [];
     const rows: Array<{ label: string; formula: string; amount: number }> = [];
+    const rawBreakdowns = Array.isArray((data as any)?.slotBreakdowns) && (data as any).slotBreakdowns.length > 0
+      ? (data as any).slotBreakdowns
+      : null;
+
+    if (rawBreakdowns) {
+      for (const b of rawBreakdowns) {
+        const bUsd = Number(b.earnedUsd ?? 0);
+        if (bUsd <= 0) continue;
+        const sNumStr = String(b.slotNumber).padStart(2, "0");
+        const sCost = getSlotCost(b.slotNumber) || 30;
+        const bPaid = sCost > 0 ? Math.round(bUsd / sCost) : 1;
+        const isSettled = Boolean(b.isCompleted || b.filledNodes >= 14);
+        rows.push({
+          label: `Slot #${sNumStr} (Cycle ${b.cycleNumber || 1}) ${isSettled ? "Settled" : "Live"}`,
+          formula: isSettled ? `${bPaid} × $${sCost} = $${bUsd}` : `+$${bUsd}`,
+          amount: bUsd,
+        });
+      }
+      if (rows.length > 0) return rows;
+    }
 
     const unlockedWithEarnings = (storeSlots || []).filter(
       (s) => s.isUnlocked && Number(s.totalEarnedUsd ?? s.totalEarned ?? 0) > 0
@@ -130,37 +152,21 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
             if (b.earnedUsd > 0) {
               const bPaid = Math.round(b.earnedUsd / sCost);
               const isSettled = Boolean(b.isCompleted || b.filledNodes >= 14);
-              if (isSettled) {
-                rows.push({
-                  label: `Slot #${sNumStr} (R${b.cycleNumber}) Settled`,
-                  formula: `${bPaid} × $${sCost} = $${b.earnedUsd}`,
-                  amount: b.earnedUsd,
-                });
-              } else {
-                rows.push({
-                  label: `Slot #${sNumStr} (R${b.cycleNumber}) Live`,
-                  formula: `+$${b.earnedUsd}`,
-                  amount: b.earnedUsd,
-                });
-              }
+              rows.push({
+                label: `Slot #${sNumStr} (Cycle ${b.cycleNumber || 1}) ${isSettled ? "Settled" : "Live"}`,
+                formula: isSettled ? `${bPaid} × $${sCost} = $${b.earnedUsd}` : `+$${b.earnedUsd}`,
+                amount: b.earnedUsd,
+              });
             }
           }
         } else {
           const paidCount = sCost > 0 ? Math.round(slotUsd / sCost) : 1;
           const isSlotSettled = Boolean((s as any).isCompleted || s.filledNodes >= 14 || !s.isLive);
-          if (isSlotSettled) {
-            rows.push({
-              label: `Slot #${sNumStr} (R${s.currentCycle || 1}) Settled`,
-              formula: `${paidCount} × $${sCost} = $${slotUsd}`,
-              amount: slotUsd,
-            });
-          } else {
-            rows.push({
-              label: `Slot #${sNumStr} (R${s.currentCycle || 1}) Live`,
-              formula: `+$${slotUsd}`,
-              amount: slotUsd,
-            });
-          }
+          rows.push({
+            label: `Slot #${sNumStr} (Cycle ${s.currentCycle || 1}) ${isSlotSettled ? "Settled" : "Live"}`,
+            formula: isSlotSettled ? `${paidCount} × $${sCost} = $${slotUsd}` : `+$${slotUsd}`,
+            amount: slotUsd,
+          });
         }
       }
     } else if (totalEarnedUsd > 0) {
@@ -172,7 +178,7 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
     }
 
     return rows;
-  }, [isUserRegistered, totalEarnedUsd, storeSlots, activeSlotNumber]);
+  }, [isUserRegistered, totalEarnedUsd, data, storeSlots, activeSlotNumber]);
 
   return (
     <div className="flex flex-col gap-4 lg:gap-5">
@@ -195,13 +201,13 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
           ) : isViewingSnapshot ? (
             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-extrabold border border-emerald-300 flex items-center gap-1">
               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-              Slot #{String(activeSlotNumber).padStart(2, "0")} • Round #0{effectiveSelectedCycle} Settled 🏆
+              Slot #{String(activeSlotNumber).padStart(2, "0")} • Cycle #{String(effectiveSelectedCycle).padStart(2, "0")} Settled 🏆
             </span>
           ) : (
             <span className="text-[11px] font-semibold text-[#2563eb]">
               {loadingDetails && !details
                 ? `Syncing Slot #${String(activeSlotNumber).padStart(2, "0")}...`
-                : `Slot #${String(activeSlotNumber).padStart(2, "0")} • Round #0${currentCycle || 1} Live`}
+                : `Slot #${String(activeSlotNumber).padStart(2, "0")} • Cycle #{String(currentCycle || 1).padStart(2, "0")} Live`}
             </span>
           )}
         </div>
@@ -276,7 +282,7 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
             <div className="flex items-center justify-between text-[11px] font-bold mb-1">
               <span className="flex items-center gap-1.5 text-emerald-900">
                 <Sparkles className="w-3 h-3 text-emerald-600" />
-                <span>Slot #{String(activeSlotNumber).padStart(2, "0")} • Round #{String(effectiveSelectedCycle).padStart(2, "0")} Settled 🏆</span>
+                <span>Slot #{String(activeSlotNumber).padStart(2, "0")} • Cycle #{String(effectiveSelectedCycle).padStart(2, "0")} Settled 🏆</span>
               </span>
               <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black">
                 14/14 Settled

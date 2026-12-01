@@ -44,7 +44,7 @@ export interface MatrixState {
   error: string | null;
 
   // Actions
-  fetchSlots: (userAddress?: string, force?: boolean) => Promise<void>;
+  fetchSlots: (userAddress?: string, force?: boolean, cycle?: number) => Promise<void>;
   selectSlot: (slotNum: number, cycle?: number, userAddress?: string) => Promise<void>;
   fetchSlotDetails: (
     slotNum?: number,
@@ -80,28 +80,31 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
   buyingSlot: false,
   error: null,
 
-  fetchSlots: async (userAddress, force = false) => {
+  fetchSlots: async (userAddress, force = false, cycle) => {
     const addr = userAddress || useUserStore.getState().address || getStoredUserAddress();
     if (!addr) return;
     const { slots, loadingSlots } = get();
     if (loadingSlots) return;
     if (slots.length > 0 && !force) return;
 
+    const pickActiveWorkingSlot = (list: any[]) => {
+      const live = list.slice().reverse().find((s: any) => s?.isUnlocked && s?.isLive);
+      if (live) return Number(live.slotNumber || 1);
+      const unfilled = list
+        .slice()
+        .reverse()
+        .find((s: any) => s?.isUnlocked && !s?.isCompleted && Number(s?.filledNodes || 0) < 14);
+      if (unfilled) return Number(unfilled.slotNumber || 1);
+      const highest = list.slice().reverse().find((s: any) => s?.isUnlocked);
+      return Number(highest?.slotNumber || 1);
+    };
+
     set({ loadingSlots: true, error: null });
     try {
       // 1. Prioritize live on-chain contract state
-      const onChainData = await getOnChainAllSlots(addr);
+      const onChainData = await getOnChainAllSlots(addr, cycle);
       if (onChainData && onChainData.length > 0) {
-        let activeWorkingSlot = 1;
-        const liveUnlocked = onChainData.slice().reverse().find((s: any) => s?.isUnlocked && (s?.isLive || Number(s?.filledNodes || 0) < 14));
-        if (liveUnlocked) {
-          activeWorkingSlot = Number(liveUnlocked.slotNumber || 1);
-        } else {
-          const highestUnlocked = onChainData.slice().reverse().find((s: any) => s?.isUnlocked);
-          if (highestUnlocked) {
-            activeWorkingSlot = Number(highestUnlocked.slotNumber || 1);
-          }
-        }
+        const activeWorkingSlot = pickActiveWorkingSlot(onChainData);
         set({
           slots: onChainData,
           loadingSlots: false,
@@ -115,18 +118,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
 
     try {
       const data = await matrixApi.getSlots(addr);
-      let activeWorkingSlot = 1;
-      if (data && data.length > 0) {
-        const liveUnlocked = data.slice().reverse().find((s: any) => s?.isUnlocked && (s?.isLive || Number(s?.filledNodes || 0) < 14));
-        if (liveUnlocked) {
-          activeWorkingSlot = Number(liveUnlocked.slotNumber || 1);
-        } else {
-          const highestUnlocked = data.slice().reverse().find((s: any) => s?.isUnlocked);
-          if (highestUnlocked) {
-            activeWorkingSlot = Number(highestUnlocked.slotNumber || 1);
-          }
-        }
-      }
+      const activeWorkingSlot = data && data.length > 0 ? pickActiveWorkingSlot(data) : 1;
       set({
         slots: data || [],
         loadingSlots: false,

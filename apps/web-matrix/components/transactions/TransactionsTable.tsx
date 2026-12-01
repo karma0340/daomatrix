@@ -277,7 +277,7 @@ export function TransactionsTable({ copy, items: propItems }: TransactionsTableP
             purposeStr =
               t.description ||
               (t.slotNumber
-                ? `Slot #${String(t.slotNumber).padStart(2, "0")} • Round #${t.cycle || 1} • Seat #${t.position || ""} Direct Yield`
+                ? `Slot #${String(t.slotNumber).padStart(2, "0")} • Cycle #${t.cycle || 1} • Seat #${t.position || ""} Direct Yield`
                 : "Direct 100% P2P Commission");
             distRuleStr = (t as any).distributionRule || "100% Direct P2P Instant Payout";
           } else if (isSlot1Purchase) {
