@@ -652,7 +652,7 @@ export function MatrixTreeView(props: MatrixTreeViewProps = {}) {
               </div>
             )}
             <div
-              onClick={() => toast.info("Your Matrix Root", `Active in Slot #${selectedSlotNumber}, Cycle #${currentCycle}`)}
+              onClick={() => toast.info("Your Matrix Root", `Active in Slot #${selectedSlotNumber}, Round #${currentCycle}`)}
               className="px-4 py-1.5 rounded-full bg-[#2563eb] text-white text-[12px] font-extrabold shadow-[0_0_18px_rgba(37,99,235,0.45)] cursor-pointer"
             >
               YOU

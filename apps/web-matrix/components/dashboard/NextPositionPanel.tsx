@@ -110,7 +110,7 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
     0
   );
 
-  // Build simple per-slot / cycle payout breakdown strictly matching requested user format
+  // Build simple per-slot / round payout breakdown strictly matching requested user format
   const earnedBreakdownRows = React.useMemo(() => {
     if (!isUserRegistered || totalEarnedUsd <= 0) return [];
     const rows: Array<{ label: string; formula: string; amount: number }> = [];
@@ -123,22 +123,44 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
       for (const s of unlockedWithEarnings) {
         const slotUsd = Number(s.totalEarnedUsd ?? s.totalEarned ?? 0);
         const sCost = getSlotCost(s.slotNumber) || 30;
-        const paidCount = sCost > 0 ? Math.round(slotUsd / sCost) : 1;
         const sNumStr = String(s.slotNumber).padStart(2, "0");
-        const isSlotSettled = Boolean((s as any).isCompleted || s.filledNodes >= 14 || !s.isLive);
 
-        if (isSlotSettled) {
-          rows.push({
-            label: `Slot #${sNumStr} (R1) cycle ${s.currentCycle || 1}`,
-            formula: `${paidCount} × $${sCost} = $${slotUsd}`,
-            amount: slotUsd,
-          });
+        if (s.cycleBreakdowns && s.cycleBreakdowns.length > 0) {
+          for (const b of s.cycleBreakdowns) {
+            if (b.earnedUsd > 0) {
+              const bPaid = Math.round(b.earnedUsd / sCost);
+              const isSettled = Boolean(b.isCompleted || b.filledNodes >= 14);
+              if (isSettled) {
+                rows.push({
+                  label: `Slot #${sNumStr} (R${b.cycleNumber}) Settled`,
+                  formula: `${bPaid} × $${sCost} = $${b.earnedUsd}`,
+                  amount: b.earnedUsd,
+                });
+              } else {
+                rows.push({
+                  label: `Slot #${sNumStr} (R${b.cycleNumber}) Live`,
+                  formula: `+$${b.earnedUsd}`,
+                  amount: b.earnedUsd,
+                });
+              }
+            }
+          }
         } else {
-          rows.push({
-            label: `Slot #${sNumStr} (R1) cycle ${s.currentCycle || 1} (Live)`,
-            formula: `+$${slotUsd}`,
-            amount: slotUsd,
-          });
+          const paidCount = sCost > 0 ? Math.round(slotUsd / sCost) : 1;
+          const isSlotSettled = Boolean((s as any).isCompleted || s.filledNodes >= 14 || !s.isLive);
+          if (isSlotSettled) {
+            rows.push({
+              label: `Slot #${sNumStr} (R${s.currentCycle || 1}) Settled`,
+              formula: `${paidCount} × $${sCost} = $${slotUsd}`,
+              amount: slotUsd,
+            });
+          } else {
+            rows.push({
+              label: `Slot #${sNumStr} (R${s.currentCycle || 1}) Live`,
+              formula: `+$${slotUsd}`,
+              amount: slotUsd,
+            });
+          }
         }
       }
     } else if (totalEarnedUsd > 0) {
@@ -150,7 +172,7 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
     }
 
     return rows;
-  }, [isUserRegistered, totalEarnedUsd, storeSlots]);
+  }, [isUserRegistered, totalEarnedUsd, storeSlots, activeSlotNumber]);
 
   return (
     <div className="flex flex-col gap-4 lg:gap-5">
@@ -173,13 +195,13 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
           ) : isViewingSnapshot ? (
             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-extrabold border border-emerald-300 flex items-center gap-1">
               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-              Slot #{String(activeSlotNumber).padStart(2, "0")} • Cycle #0{effectiveSelectedCycle} Settled 🏆
+              Slot #{String(activeSlotNumber).padStart(2, "0")} • Round #0{effectiveSelectedCycle} Settled 🏆
             </span>
           ) : (
             <span className="text-[11px] font-semibold text-[#2563eb]">
               {loadingDetails && !details
                 ? `Syncing Slot #${String(activeSlotNumber).padStart(2, "0")}...`
-                : `Slot #${String(activeSlotNumber).padStart(2, "0")} • Cycle #0${currentCycle || 1} Live`}
+                : `Slot #${String(activeSlotNumber).padStart(2, "0")} • Round #0${currentCycle || 1} Live`}
             </span>
           )}
         </div>
@@ -254,7 +276,7 @@ export function NextPositionPanel({ data: propData }: NextPositionPanelProps) {
             <div className="flex items-center justify-between text-[11px] font-bold mb-1">
               <span className="flex items-center gap-1.5 text-emerald-900">
                 <Sparkles className="w-3 h-3 text-emerald-600" />
-                <span>Slot #{String(activeSlotNumber).padStart(2, "0")} • Cycle #{String(effectiveSelectedCycle).padStart(2, "0")} Settled 🏆</span>
+                <span>Slot #{String(activeSlotNumber).padStart(2, "0")} • Round #{String(effectiveSelectedCycle).padStart(2, "0")} Settled 🏆</span>
               </span>
               <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black">
                 14/14 Settled

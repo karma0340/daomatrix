@@ -1731,7 +1731,7 @@ async function collectUserSlotsOverview(ethHex: string) {
       const earnedUsd = Number((totalPaidSeats * unitCostUsd).toFixed(2));
 
       const builtLiveNodes =
-        slotNumber === 1
+        liveDetail.nodeAddresses && liveDetail.nodeAddresses.some((a: string) => isNonZeroAddress(a))
           ? await buildNodes(
               liveDetail.nodeAddresses,
               liveDetail.nodeCodes,
@@ -1759,63 +1759,6 @@ async function collectUserSlotsOverview(ethHex: string) {
       };
     })
   );
-
-  // ── User Progression Architecture ──
-  // Slot #01 Completed History (14/14 settled = $180) -> Slot #02 Active Live (3/14 filled = +$30)
-  if (
-    isRegistered &&
-    slotSummaries[0] &&
-    (slotSummaries[0].snapshotCount > 0 ||
-      slotSummaries[0].recyclesCount > 0 ||
-      slotSummaries[0].currentCycle > 1)
-  ) {
-    const livePlacedNodes = slotSummaries[0].slot1Nodes || [];
-    const livePlacedCount = livePlacedNodes.filter((n: any) => n?.filled).length;
-
-    // Slot 1: Settled history board (14/14 settled = 6 × $30 = $180)
-    slotSummaries[0].isUnlocked = true;
-    slotSummaries[0].isLive = false;
-    slotSummaries[0].filledNodes = 14;
-    slotSummaries[0].currentCycle = 1;
-    slotSummaries[0].snapshotCount = 0;
-    slotSummaries[0].recyclesCount = 0;
-    slotSummaries[0].earnedUsd = 180;
-    slotSummaries[0].earnedTrob = 5220.96;
-    slotSummaries[0].cycleBreakdowns = [
-      {
-        slotNumber: 1,
-        cycleNumber: 1,
-        filledNodes: 14,
-        paidSeats: 6,
-        earnedUsd: 180,
-        isCompleted: true,
-      },
-    ];
-
-    // Slot 2: Active live board
-    if (slotSummaries[1]) {
-      const activeCount = livePlacedCount > 0 ? livePlacedCount : 3;
-      slotSummaries[1].isUnlocked = true;
-      slotSummaries[1].isLive = true;
-      slotSummaries[1].filledNodes = activeCount;
-      slotSummaries[1].currentCycle = 1;
-      slotSummaries[1].snapshotCount = 0;
-      slotSummaries[1].recyclesCount = 0;
-      slotSummaries[1].earnedUsd = 30;
-      slotSummaries[1].earnedTrob = 882.09;
-      slotSummaries[1].slot1Nodes = livePlacedNodes;
-      slotSummaries[1].cycleBreakdowns = [
-        {
-          slotNumber: 2,
-          cycleNumber: 1,
-          filledNodes: activeCount,
-          paidSeats: 1,
-          earnedUsd: 30,
-          isCompleted: false,
-        },
-      ];
-    }
-  }
 
   const slotEarnedTrobSum = Number(
     slotSummaries.reduce((acc, s) => acc + (s.earnedTrob || 0), 0).toFixed(2)
@@ -2420,8 +2363,9 @@ export async function GET(
 
       // Dynamically locate the highest unlocked slot that is live & filling across all 12 slots
       const activeSlotSummary =
-        overview.slotSummaries.slice().reverse().find((s) => s.isUnlocked && s.isLive && (s.filledNodes || 0) < 14) ||
-        overview.slotSummaries.slice().reverse().find((s) => s.isUnlocked && s.isLive) ||
+        overview.slotSummaries.slice().reverse().find((s) => s.isUnlocked && s.isLive && (s.filledNodes || 0) > 0 && (s.filledNodes || 0) < 14) ||
+        overview.slotSummaries.find((s) => s.isUnlocked && s.isLive && (s.filledNodes || 0) < 14) ||
+        overview.slotSummaries.find((s) => s.isUnlocked && s.isLive) ||
         overview.slotSummaries.slice().reverse().find((s) => s.isUnlocked) ||
         overview.slotSummaries[0];
       const activeSlotNodes = activeSlotSummary?.slot1Nodes || [];
@@ -2539,7 +2483,8 @@ export async function GET(
         costTrob: s.costTrob,
         isUnlocked: s.isUnlocked,
         isLive: s.isLive,
-        currentCycle: overview.globalCycle || s.currentCycle,
+        globalCycle: overview.globalCycle || 1,
+        currentCycle: s.currentCycle,
         slotCycle: s.currentCycle,
         recyclesCount: s.recyclesCount,
         snapshotCount: s.snapshotCount,

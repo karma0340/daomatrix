@@ -202,7 +202,7 @@ export function SlotEarningsBreakdown() {
                           : "text-blue-800"
                       }`}
                     >
-                      Slot #{String(card.slotNumber).padStart(2, "0")} • Cycle #{card.cycleNumber}
+                      Slot #{String(card.slotNumber).padStart(2, "0")} • Round #{card.cycleNumber}
                     </span>
                     <span className="text-[16px] font-black text-[#0f172a]">
                       {card.earnedUsd > 0 ? `+$${card.earnedUsd.toFixed(2)}` : "$0.00"}{" "}
